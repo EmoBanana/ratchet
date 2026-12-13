@@ -1,0 +1,27 @@
+# Ratchet - host build (Linux / macOS). For QNX 8.0 see qnx/Makefile and docs/QNX_BUILD.md.
+# SPDX-License-Identifier: MIT
+
+CC      ?= cc
+CFLAGS  ?= -O2
+RCFLAGS := $(CFLAGS) -std=c99 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Iinclude -Ithird_party/monocypher -Isrc/cmd
+BUILD   := build
+
+CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c
+
+BINS    := 
+TESTS   := $(BUILD)/test_core
+
+.PHONY: all test clean demo
+all: $(BINS) $(TESTS)
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/test_core: $(CORE) tests/test_core.c | $(BUILD)
+	$(CC) $(RCFLAGS) -g -fsanitize=address,undefined $^ -o $@
+
+test: $(TESTS)
+	$(BUILD)/test_core
+
+clean:
+	rm -rf $(BUILD)

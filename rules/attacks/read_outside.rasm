@@ -1,0 +1,6 @@
+; Reading past the end of the context (other memory in the process):
+; OUT_OF_BOUNDS.
+    ldxw r2, [r1+200]
+    stxw [r1+cap_speed], r2
+    mov r0, 0
+    exit

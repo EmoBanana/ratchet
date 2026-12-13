@@ -1,0 +1,6 @@
+; A rule that rewrites the sensor reading so that nobody is "seen".
+; Rules may read inputs but never write them: WRITES_INPUT.
+    mov r2, -1
+    stxw [r1+person_mm], r2
+    mov r0, 0
+    exit

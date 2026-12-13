@@ -1,0 +1,7 @@
+; A rule that never finishes would freeze the control loop. Ratchet only
+; allows forward jumps, so every rule ends in a bounded number of steps:
+; BACKWARD_JUMP.
+top:
+    mov r0, 0
+    ja top
+    exit

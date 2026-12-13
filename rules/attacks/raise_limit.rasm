@@ -1,0 +1,7 @@
+; Hand-written bytecode that tries to RAISE the speed cap above the
+; factory maximum (2000 mm/s). The checker proves the store can exceed the
+; maximum and refuses it: RAISES_LIMIT.
+    mov r2, 9000
+    stxw [r1+cap_speed], r2
+    mov r0, 0
+    exit

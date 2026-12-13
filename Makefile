@@ -8,9 +8,10 @@ BUILD   := build
 
 CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c
 GATE    := src/gate/gate.c src/gate/proto.c src/motor/motor_sim.c
+HOST    := src/platform/host/plat_posix.c src/platform/host/server_host.c src/platform/host/motor_sock.c
 MONO    := third_party/monocypher/monocypher.c
 
-BINS    := $(BUILD)/ratchetctl
+BINS    := $(BUILD)/ratchetd $(BUILD)/ratchetctl
 TESTS   := $(BUILD)/test_core $(BUILD)/test_gate
 
 .PHONY: all test clean demo
@@ -18,6 +19,9 @@ all: $(BINS) $(TESTS)
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+$(BUILD)/ratchetd: $(CORE) $(GATE) $(HOST) $(MONO) src/cmd/ratchetd.c | $(BUILD)
+	$(CC) $(RCFLAGS) $^ -o $@
 
 $(BUILD)/ratchetctl: $(CORE) src/platform/host/plat_posix.c src/gate/gate.c src/gate/proto.c $(MONO) src/cmd/client.c src/cmd/ratchetctl.c | $(BUILD)
 	$(CC) $(RCFLAGS) $^ -o $@

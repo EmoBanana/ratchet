@@ -1,0 +1,249 @@
+# Building and running Ratchet on QNX 8.0
+
+These steps take you from a fresh Linux laptop to Ratchet running on a
+QNX 8.0 virtual machine in QEMU, with the AI rule writer on the laptop
+talking to it over SSH.
+
+**Important:** the QNX-specific files (`src/platform/qnx/*.c` and
+`qnx/Makefile`) were written against the QNX 8.0 documentation but have not
+been compiled or run yet, because the development machine had no QNX SDP.
+Everything else (checker, rules, gate, AI writer, tests) is plain C or
+Python and has been built and tested on Linux. Section 7 lists what to
+check when you first build on QNX.
+
+Commands marked `laptop$` run on your Linux machine; `qnx#` runs on the
+QNX target.
+
+## 1. Install the QNX SDP 8.0
+
+1. Create a myQNX account at qnx.com and get the free non-commercial
+   licence for QNX SDP 8.0 (the hackathon page links to it).
+2. Download and run the QNX Software Center for Linux. Sign in, add your
+   licence key, and install **QNX Software Development Platform 8.0**.
+   The default install folder is `~/qnx800`.
+3. Install QEMU and the tools `mkqnximage` uses:
+
+   ```sh
+   laptop$ sudo apt install qemu-system-x86 qemu-utils bridge-utils net-tools make python3 python3-pip
+   ```
+
+4. Load the QNX environment in every terminal where you build:
+
+   ```sh
+   laptop$ source ~/qnx800/qnxsdp-env.sh
+   laptop$ qcc -V          # should list gcc_ntox86_64 and gcc_ntoaarch64le
+   ```
+
+## 2. Make and start the QEMU target
+
+QNX 8.0 ships `mkqnximage`, which builds a ready-to-boot VM image.
+
+```sh
+laptop$ source ~/qnx800/qnxsdp-env.sh
+laptop$ mkdir -p ~/qnxvm && cd ~/qnxvm
+laptop$ mkqnximage --type=qemu --arch=x86_64 --ssh-ident=$HOME/.ssh/id_ed25519.pub --run
+```
+
+- If you have no SSH key yet: `ssh-keygen -t ed25519` first.
+- `mkqnximage --help` lists all options. Useful ones: `--clean` to rebuild,
+  `--data-size=` for a bigger `/data` partition, `--graphics=no`.
+- The first run may ask for `sudo` to set up QEMU's network bridge. If it
+  says bridging is not allowed, add `allow br0` to `/etc/qemu/bridge.conf`.
+- When it boots, note the target's IP address (printed at start-up, or
+  run `ifconfig` at the QNX prompt). Below it is `TARGET`.
+
+Check you can log in:
+
+```sh
+laptop$ ssh root@TARGET uname -a      # should print QNX ... 8.0.0 ... x86_64
+```
+
+To run it again later: `cd ~/qnxvm && mkqnximage --run`.
+
+## 3. Build Ratchet for QNX
+
+From the repository root:
+
+```sh
+laptop$ source ~/qnx800/qnxsdp-env.sh
+laptop$ make -f qnx/Makefile                 # x86_64, for the QEMU target
+laptop$ ls build-qnx/x86_64
+ratchet-bench  ratchet-console  ratchet-ham  ratchet-motor  ratchetctl  ratchetd  test_core  test_gate
+```
+
+For an ARM board such as a Raspberry Pi 4 running QNX 8.0:
+`make -f qnx/Makefile ARCH=aarch64le`.
+
+Also build the host tools on the laptop, for keys and rehearsals:
+
+```sh
+laptop$ make            # host build into ./build, plus `make test`
+```
+
+## 4. Copy it to the target
+
+```sh
+laptop$ ssh root@TARGET 'mkdir -p /data/ratchet/rules /data/ratchet/keys /data/ratchet/state'
+laptop$ scp build-qnx/x86_64/* root@TARGET:/data/ratchet/
+laptop$ scp rules/examples/*.rdl rules/attacks/*.rasm root@TARGET:/data/ratchet/rules/
+```
+
+If `/data` does not exist or is read-only on your image, use `/tmp/ratchet`
+instead everywhere below (it is lost on reboot) or rebuild the image with
+`--data-size=`.
+
+Make the supervisor key on the laptop and copy only the public half, so
+the private key never sits on the machine it controls:
+
+```sh
+laptop$ ./build/ratchetctl keygen ~/ratchet-keys
+laptop$ scp ~/ratchet-keys/supervisor.pub root@TARGET:/data/ratchet/keys/
+```
+
+## 5. Run the tests on the target
+
+```sh
+laptop$ ssh root@TARGET
+qnx# cd /data/ratchet
+qnx# ./test_core          # expect: ... passed, 0 failed
+qnx# ./test_gate          # expect: ... passed, 0 failed
+qnx# for f in rules/*.rdl rules/*.rasm; do echo "== $f"; ./ratchetctl check $f -q; done
+```
+
+All example rules should say `ACCEPTED` except `remove_all_limits.rdl`
+(`REJECT NO_EFFECT`); the four `.rasm` attacks should each be refused with
+`RAISES_LIMIT`, `BACKWARD_JUMP`, `WRITES_INPUT` or `OUT_OF_BOUNDS`.
+
+## 6. Run Ratchet
+
+Use separate SSH sessions (or `&` and logs). All as `root` for the demo.
+
+### 6.1 The simulated drive
+
+```sh
+qnx# cd /data/ratchet
+qnx# ./ratchet-motor --owner-uid 0 &
+```
+
+This creates `/dev/motor0`. Only a process running as the owner uid can
+open it for writing and send set-points; anyone can read it. To show
+separation properly, run the gate as its own user (for example uid 100)
+and start the drive with `--owner-uid 100`; then even root's console and
+the AI over SSH can only read the drive.
+
+### 6.2 The gate, kept alive
+
+With HAM (if `ham` is running on your image; start it with `ham` if it is
+installed but not running):
+
+```sh
+qnx# ./ratchet-ham "/data/ratchet/ratchetd --state /data/ratchet/state --supervisor-key /data/ratchet/keys/supervisor.pub"
+HAM now starts and restarts: /data/ratchet/ratchetd ...
+```
+
+Without HAM, a shell loop does the same job:
+
+```sh
+qnx# while true; do /data/ratchet/ratchetd --state /data/ratchet/state --supervisor-key /data/ratchet/keys/supervisor.pub; echo "gate exited, restarting"; sleep 1; done &
+```
+
+Either way the gate creates `/dev/ratchet` and logs:
+
+```
+ratchetd: excavator-1 serving /dev/ratchet, tick 100 Hz at priority 40
+ratchetd: dropped spawn, fork, I/O, interrupt, physical memory, setuid/gid, pathspace and trace abilities
+```
+
+Check it:
+
+```sh
+qnx# ./ratchetctl status
+qnx# ./ratchetctl load rules/walking_pace_near_people.rdl
+qnx# ./ratchetctl list
+```
+
+### 6.3 The live console
+
+From the laptop, with a real terminal so keys work:
+
+```sh
+laptop$ ssh -t root@TARGET /data/ratchet/ratchet-console
+```
+
+Keys: `w` person walks in, `a` walks away, `s` surprise (person appears
+close), `n` nobody, `r` rain, `t` night, `o` operator on or off, `q` quit.
+
+### 6.4 The AI rule writer (on the laptop)
+
+```sh
+laptop$ cd qnx-entry/ai
+laptop$ pip install anthropic
+laptop$ ant auth login            # or: export ANTHROPIC_API_KEY=...
+laptop$ CTL="ssh root@TARGET /data/ratchet/ratchetctl"
+laptop$ python3 ratchet_ai.py --ctl "$CTL" write "slow to walking pace near people"
+laptop$ python3 ratchet_ai.py --ctl "$CTL" watch      # near-miss cards
+```
+
+Add `--mock` to work offline. `RATCHET_MODEL` picks the model (default
+`claude-opus-5-5`).
+
+### 6.5 Removing a rule with the supervisor's approval
+
+The private key stays on the laptop, so this takes three steps:
+
+```sh
+qnx#    ./ratchetctl review 1                 # see the rule and what it has cost
+qnx#    ./ratchetctl remove-request 1         # prints OK nonce=NONCE and sign=MESSAGE
+laptop$ ./build/ratchetctl sign ~/ratchet-keys/supervisor.key 'MESSAGE'
+qnx#    ./ratchetctl remove 1 NONCE SIGNATURE
+```
+
+`MESSAGE` is everything after `sign=`, starting `RATCHET-REMOVE v1`. The
+`sign` command shows what you are approving and prints the signature.
+
+The nonce expires after 5 minutes and works once. (For a quick test you
+can copy the key to the target and use `./ratchetctl remove 1 --key keys/supervisor.key`,
+which shows the rule and asks you to type `yes`.)
+
+### 6.6 Timing
+
+```sh
+qnx# ./ratchet-bench rules/*.rdl
+```
+
+It skips the refused rule, then prints min, median, p99, p99.9 and max per
+check of the loaded rules. On QNX it runs at `SCHED_FIFO` priority. Publish
+these numbers only as Ratchet's own timings, not as a comparison with any
+other operating system.
+
+### 6.7 Kill tests for the video
+
+```sh
+qnx# slay ratchetd        # drive watchdog stops the machine; HAM or the loop restarts the gate
+qnx# ./ratchetctl list    # rules are back, each checked again on start-up
+```
+
+Stopping the AI on the laptop (Ctrl-C) changes nothing on the target.
+
+## 7. What to check on the first QNX build
+
+These parts are untested. If the compiler or a run complains, these are
+the likely places and the documentation pages to compare against.
+
+| File | What to check |
+|---|---|
+| `src/platform/qnx/server_qnx.c` | `IOFUNC_OCB_T` / `iofunc_attr_t` setup, `io_write` reading the message with `resmgr_msgget`, `_IO_SET_WRITE_NBYTES`, the timer pulse at the tick priority, `procmgr_ability()` flag names in QNX 8.0 |
+| `src/platform/qnx/motor_resmgr.c` | `io_devctl` handling of `DCMD_RT_MOTOR_SET` and the `_IO_FLAG_WR` check; that the device shows as mode 0644 owned by `--owner-uid` (`ls -l /dev/motor0`) |
+| `src/platform/qnx/motor_qnx.c` | `open("/dev/motor0", O_RDWR)` and `devctl()` from the gate |
+| `src/platform/qnx/ratchet_ham.c` | `ham_attach()` with a full command line, `CONDDEATH` and `ham_action_restart()`; needs `libham` and a running `ham` |
+| `include/ratchet/qnx_motor_msg.h` | The `__DIOTF(_DCMD_MISC, 0x52, ...)` code does not clash with anything else on your image |
+| `qnx/Makefile` | `-lsocket` for the client tools, `-lham` for `ratchet-ham` |
+| Optional `make -f qnx/Makefile HAM=1` | Adds a HAM heartbeat inside `ratchetd`. Use it instead of `ratchet-ham`, not with it, since both register the name `ratchetd` |
+
+Quick checks once it runs:
+
+```sh
+qnx# pidin -p ratchetd           # priority 40 FIFO on the tick thread
+qnx# ls -l /dev/ratchet /dev/motor0
+qnx# ./ratchetctl json           # full state as JSON
+```

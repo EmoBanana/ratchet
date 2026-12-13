@@ -43,7 +43,7 @@ $(BUILD)/test_gate: $(CORE) $(GATE) src/platform/host/plat_posix.c $(MONO) tests
 
 test: $(TESTS) $(BUILD)/ratchetctl
 	export RATCHETCTL=$(BUILD)/ratchetctl; \
-	$(BUILD)/test_core && $(BUILD)/test_gate && python3 tests/test_ai.py
+	$(BUILD)/test_core && $(BUILD)/test_gate && python3 tests/test_ai.py && sh tests/test_rules.sh
 
 clean:
 	rm -rf $(BUILD)

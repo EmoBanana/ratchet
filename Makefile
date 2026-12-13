@@ -7,8 +7,9 @@ RCFLAGS := $(CFLAGS) -std=c99 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall 
 BUILD   := build
 
 CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c
+MONO    := third_party/monocypher/monocypher.c
 
-BINS    := 
+BINS    := $(BUILD)/ratchetctl
 TESTS   := $(BUILD)/test_core
 
 .PHONY: all test clean demo
@@ -17,10 +18,13 @@ all: $(BINS) $(TESTS)
 $(BUILD):
 	mkdir -p $(BUILD)
 
+$(BUILD)/ratchetctl: $(CORE) src/platform/host/plat_posix.c src/gate/gate.c src/gate/proto.c $(MONO) src/cmd/client.c src/cmd/ratchetctl.c | $(BUILD)
+	$(CC) $(RCFLAGS) $^ -o $@
+
 $(BUILD)/test_core: $(CORE) tests/test_core.c | $(BUILD)
 	$(CC) $(RCFLAGS) -g -fsanitize=address,undefined $^ -o $@
 
-test: $(TESTS)
+test: $(TESTS) $(BUILD)/ratchetctl
 	$(BUILD)/test_core
 
 clean:

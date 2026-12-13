@@ -1,0 +1,7 @@
+# Site manager: wet ground or darkness means gentler moves.
+rule "rain or night: gentle moves"
+
+when rain or night {
+    cap speed 1200
+    cap accel 1000
+}

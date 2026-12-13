@@ -1,0 +1,7 @@
+# Heavy loads swing further: slow down in proportion to the load.
+rule "heavy load: slow in proportion"
+
+when load_kg > 500 {
+    cap speed 2000 - (load_kg - 500)
+    cap accel 1200
+}

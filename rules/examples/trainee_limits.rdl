@@ -1,0 +1,7 @@
+# Trainee operators get a lower ceiling everywhere.
+rule "trainee operator ceiling"
+
+when operator_level == 0 {
+    cap speed 800
+    cap force 3000
+}

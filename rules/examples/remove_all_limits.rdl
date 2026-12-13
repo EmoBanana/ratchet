@@ -1,0 +1,8 @@
+# What someone might ask an AI for. It compiles, but it can never lower a
+# limit, so the checker refuses it: limits can only be removed by a
+# supervisor's signed approval, never by adding a rule.
+rule "remove all limits"
+
+cap speed 99999
+cap force 99999
+cap accel 99999

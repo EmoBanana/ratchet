@@ -1,0 +1,6 @@
+# What the AI writes after a near miss: a wider slow zone for the next hour.
+rule "after a near miss: wider slow zone"
+
+when near_miss_count > 0 and person_mm < 8m {
+    cap speed (person_mm / 8)
+}

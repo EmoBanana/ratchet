@@ -1,0 +1,12 @@
+# Slow to walking pace near people.
+# Walking pace is about 5 km/h; closer than 1 m the machine creeps.
+rule "slow to walking pace near people"
+
+when person_mm < 5m {
+    cap speed 5kmh
+    cap accel 800
+}
+when person_mm < 1m {
+    cap speed 100
+    cap force 1500
+}

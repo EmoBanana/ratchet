@@ -42,7 +42,8 @@ $(BUILD)/test_gate: $(CORE) $(GATE) src/platform/host/plat_posix.c $(MONO) tests
 	$(CC) $(RCFLAGS) -g -fsanitize=address,undefined $^ -o $@
 
 test: $(TESTS) $(BUILD)/ratchetctl
-	$(BUILD)/test_core && $(BUILD)/test_gate
+	export RATCHETCTL=$(BUILD)/ratchetctl; \
+	$(BUILD)/test_core && $(BUILD)/test_gate && python3 tests/test_ai.py
 
 clean:
 	rm -rf $(BUILD)

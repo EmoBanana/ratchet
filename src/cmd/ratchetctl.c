@@ -274,7 +274,7 @@ static int cmd_sign(int argc, char **argv)
     char sig[129];
     if (argc < 2) { fprintf(stderr, "usage: ratchetctl sign KEYFILE 'RATCHET-REMOVE v1 ...'\n"); return 2; }
     if (strncmp(argv[1], "RATCHET-REMOVE v1 ", 18)) { fprintf(stderr, "refusing to sign something that is not a removal message\n"); return 2; }
-    printf("You are approving: %s\n", argv[1]);
+    fprintf(stderr, "You are approving: %s\n", argv[1]);
     if (sign_message(argv[0], argv[1], sig)) return 1;
     printf("%s\n", sig);
     return 0;

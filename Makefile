@@ -11,7 +11,7 @@ GATE    := src/gate/gate.c src/gate/proto.c src/motor/motor_sim.c
 HOST    := src/platform/host/plat_posix.c src/platform/host/server_host.c src/platform/host/motor_sock.c
 MONO    := third_party/monocypher/monocypher.c
 
-BINS    := $(BUILD)/ratchetd $(BUILD)/ratchetctl
+BINS    := $(BUILD)/ratchetd $(BUILD)/ratchetctl $(BUILD)/ratchet-motor
 TESTS   := $(BUILD)/test_core $(BUILD)/test_gate
 
 .PHONY: all test clean demo
@@ -24,6 +24,9 @@ $(BUILD)/ratchetd: $(CORE) $(GATE) $(HOST) $(MONO) src/cmd/ratchetd.c | $(BUILD)
 	$(CC) $(RCFLAGS) $^ -o $@
 
 $(BUILD)/ratchetctl: $(CORE) src/platform/host/plat_posix.c src/gate/gate.c src/gate/proto.c $(MONO) src/cmd/client.c src/cmd/ratchetctl.c | $(BUILD)
+	$(CC) $(RCFLAGS) $^ -o $@
+
+$(BUILD)/ratchet-motor: src/motor/motor_sim.c src/platform/host/plat_posix.c src/cmd/ratchet_motor.c | $(BUILD)
 	$(CC) $(RCFLAGS) $^ -o $@
 
 $(BUILD)/test_core: $(CORE) tests/test_core.c | $(BUILD)

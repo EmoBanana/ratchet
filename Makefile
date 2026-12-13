@@ -7,10 +7,11 @@ RCFLAGS := $(CFLAGS) -std=c99 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall 
 BUILD   := build
 
 CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c
+GATE    := src/gate/gate.c src/gate/proto.c src/motor/motor_sim.c
 MONO    := third_party/monocypher/monocypher.c
 
 BINS    := $(BUILD)/ratchetctl
-TESTS   := $(BUILD)/test_core
+TESTS   := $(BUILD)/test_core $(BUILD)/test_gate
 
 .PHONY: all test clean demo
 all: $(BINS) $(TESTS)
@@ -24,8 +25,11 @@ $(BUILD)/ratchetctl: $(CORE) src/platform/host/plat_posix.c src/gate/gate.c src/
 $(BUILD)/test_core: $(CORE) tests/test_core.c | $(BUILD)
 	$(CC) $(RCFLAGS) -g -fsanitize=address,undefined $^ -o $@
 
+$(BUILD)/test_gate: $(CORE) $(GATE) src/platform/host/plat_posix.c $(MONO) tests/test_gate.c | $(BUILD)
+	$(CC) $(RCFLAGS) -g -fsanitize=address,undefined $^ -o $@
+
 test: $(TESTS) $(BUILD)/ratchetctl
-	$(BUILD)/test_core
+	$(BUILD)/test_core && $(BUILD)/test_gate
 
 clean:
 	rm -rf $(BUILD)

@@ -1,0 +1,55 @@
+# Ratchet - QNX 8.0 build with qcc. Run from the repository root after
+#   source ~/qnx800/qnxsdp-env.sh
+#   make -f qnx/Makefile            (x86_64, for the QEMU target)
+#   make -f qnx/Makefile ARCH=aarch64le   (Raspberry Pi 4 and other ARM boards)
+# SPDX-License-Identifier: MIT
+
+ARCH    ?= x86_64
+CC      := qcc -Vgcc_nto$(ARCH)
+OUT     := build-qnx/$(ARCH)
+CFLAGS  ?= -O2
+CFLAGS  += -std=gnu99 -Wall -Wextra -Iinclude -Ithird_party/monocypher -Isrc/cmd
+# set HAM=1 to build ratchetd with a HAM heartbeat (needs libham)
+ifeq ($(HAM),1)
+CFLAGS  += -DRATCHET_HAM
+HAMLIB  := -lham
+endif
+
+CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c
+GATE    := src/gate/gate.c src/gate/proto.c src/motor/motor_sim.c
+PLAT    := src/platform/host/plat_posix.c
+MONO    := third_party/monocypher/monocypher.c
+
+all: $(OUT)/ratchetd $(OUT)/ratchetctl $(OUT)/ratchet-motor $(OUT)/ratchet-console $(OUT)/ratchet-bench $(OUT)/ratchet-ham $(OUT)/test_core $(OUT)/test_gate
+
+$(OUT):
+	mkdir -p $(OUT)
+
+$(OUT)/ratchetd: $(CORE) $(GATE) $(PLAT) $(MONO) src/platform/qnx/server_qnx.c src/platform/qnx/motor_qnx.c src/cmd/ratchetd.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@ $(HAMLIB) -lsocket
+
+$(OUT)/ratchetctl: $(CORE) $(PLAT) src/gate/gate.c src/gate/proto.c $(MONO) src/cmd/client.c src/cmd/ratchetctl.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@ -lsocket
+
+$(OUT)/ratchet-motor: src/motor/motor_sim.c $(PLAT) src/platform/qnx/motor_resmgr.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(OUT)/ratchet-console: src/cmd/client.c src/cmd/ratchet_console.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@ -lsocket
+
+$(OUT)/ratchet-bench: $(CORE) $(GATE) $(PLAT) $(MONO) src/cmd/ratchet_bench.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(OUT)/ratchet-ham: src/platform/qnx/ratchet_ham.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@ -lham
+
+$(OUT)/test_core: $(CORE) tests/test_core.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(OUT)/test_gate: $(CORE) $(GATE) $(PLAT) $(MONO) tests/test_gate.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@
+
+clean:
+	rm -rf build-qnx
+
+.PHONY: all clean

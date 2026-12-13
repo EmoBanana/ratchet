@@ -1,0 +1,6 @@
+build/
+build-qnx/
+ratchet-state/
+keys/
+*.o
+__pycache__/

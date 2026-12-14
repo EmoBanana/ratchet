@@ -334,6 +334,46 @@ The VM is kept in a Docker volume, so `mkqnximage --run=-h` in
 `/root/qnxvm` starts it again next time. `ratchet-bench` numbers from this
 setup measure the emulation, not QNX, so leave them out of the video.
 
+**B2. Faster: run that VM with the Mac's own QEMU.** Inside the box the
+QNX machine is emulated twice (Docker's x86 emulation, then QEMU's). Once
+B has built the VM, you can run it with QEMU installed on the Mac, which
+emulates it only once. This is optional and untested.
+
+```sh
+box# cd /root/qnxvm && mkqnximage --run=-h           # if it isn't running
+box# ps -o args= -C qemu-system-x86_64 > /work/qemu-cmd.txt
+box# rm -rf /work/qnxvm-output && cp -r /root/qnxvm/output /work/qnxvm-output
+box# mkqnximage --stop
+mac$ brew install qemu
+```
+
+Then edit `qemu-cmd.txt` on the Mac into a one-line script:
+
+- Change every `/root/qnxvm/output` path to `qnxvm-output`.
+- Remove `-enable-kvm` or any `kvm` accelerator option.
+- Replace the network options (`-netdev ...` and the network `-device ...`,
+  or `-nic ...`) with
+  `-nic user,model=MODEL,hostfwd=tcp::2222-:22`, where `MODEL` is the
+  network card named in the original (for example `e1000` or
+  `virtio-net-pci`).
+
+Run it from the repository root, then add this to `~/.ssh/config` on the
+Mac so that `TARGET` below is simply `qnx`, with every command run on the
+Mac:
+
+```
+Host qnx
+    HostName localhost
+    Port 2222
+    User root
+```
+
+```sh
+mac$ ssh root@qnx uname -a
+```
+
+If it doesn't boot, go back to B.
+
 **C. Rented server.** Use Ubuntu 22.04 and follow sections 1 to 7. Run the
 AI writer on the server too, or on the Mac with
 `--ctl "ssh -J you@SERVER root@TARGET /data/ratchet/ratchetctl"`.

@@ -87,6 +87,8 @@ priority, it drops its spawn, fork, hardware and pathspace abilities after
 start-up, and HAM restarts it if it dies.
 
 Full step-by-step setup with QEMU: [docs/QNX_BUILD.md](docs/QNX_BUILD.md).
+On a Mac, `docker/qnx-shell.sh` gives you the Linux build box that QNX's
+tools need; see [section 8](docs/QNX_BUILD.md#8-on-a-mac-with-an-apple-chip).
 
 ## Documents
 
@@ -94,7 +96,7 @@ Full step-by-step setup with QEMU: [docs/QNX_BUILD.md](docs/QNX_BUILD.md).
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | How it works: checker, gate, stacking, near misses, signed removal, QNX features |
 | [docs/TUTORIAL.md](docs/TUTORIAL.md) | Codelab: write your first tighten-only rule |
-| [docs/QNX_BUILD.md](docs/QNX_BUILD.md) | Build and run on QNX 8.0 in QEMU |
+| [docs/QNX_BUILD.md](docs/QNX_BUILD.md) | Build and run on QNX 8.0 in QEMU, on a Raspberry Pi, or from a Mac |
 
 ## Layout
 
@@ -109,6 +111,7 @@ ai/                AI rule writer and near-miss watcher
 rules/             example rules, attack rules, a rule in C
 tests/             core, gate, AI and rule tests
 qnx/Makefile       QNX build
+docker/            Linux build box for QNX tools on a Mac
 ```
 
 ## Tests
@@ -124,7 +127,8 @@ and attack rule.
 
 Built for the QNX Global Hackathon 2026 (low-level software track).
 
-- Linux/macOS host build: complete and tested.
+- Linux host build: complete and tested. macOS should build the same way
+  but has not been tried yet.
 - QNX 8.0 build: the QNX-specific files follow the QNX 8.0 APIs and are
   being brought up on QEMU; see the checklist in
   [docs/QNX_BUILD.md](docs/QNX_BUILD.md#7-what-to-check-on-the-first-qnx-build).

@@ -14,6 +14,10 @@ check when you first build on QNX.
 Commands marked `laptop$` run on your Linux machine; `qnx#` runs on the
 QNX target.
 
+**On a Mac?** QNX SDP 8.0 has no macOS version and its Linux tools are
+built for x86 chips. Start with section 8, which sets up a Linux build
+box in Docker and picks a target, then come back to section 3.
+
 ## 1. Install the QNX SDP 8.0
 
 1. Create a myQNX account at qnx.com and get the free non-commercial
@@ -247,3 +251,89 @@ qnx# pidin -p ratchetd           # priority 40 FIFO on the tick thread
 qnx# ls -l /dev/ratchet /dev/motor0
 qnx# ./ratchetctl json           # full state as JSON
 ```
+
+## 8. On a Mac with an Apple chip
+
+QNX SDP 8.0 runs on Windows 10/11, Ubuntu 20.04/22.04 and RHEL 9 only, on
+x86 machines. On an Apple chip Mac you build inside an x86 Ubuntu 22.04
+container (QNX's own macOS blog post uses the same idea). Docker runs it
+by emulating an x86 chip, so it is slower than a Linux laptop, but
+compiling Ratchet is small.
+
+These steps have not been run on a Mac yet.
+
+### 8.1 Install the tools on the Mac
+
+1. Install Docker Desktop. In Settings > General, turn on
+   **Use Rosetta for x86_64/amd64 emulation on Apple Silicon**, which makes
+   x86 containers much faster.
+2. In QNX Software Center, install **QNX Software Development Platform 8.0**
+   and the **QNX SDP Host Tools (Linux 64-bit)** into `~/qnx800`. If
+   Software Center won't install the Linux host tools on the Mac, run the
+   Linux Software Center inside the build box instead (step 8.2 gives you a
+   Linux shell) and install to the same `~/qnx800` path.
+3. Your licence lives in `~/.qnx`; the build box mounts it.
+
+### 8.2 Open the build box
+
+From the repository root on the Mac:
+
+```sh
+mac$ docker/qnx-shell.sh          # first run builds the image (a few minutes)
+box# qcc -V                       # should list gcc_ntoaarch64le and gcc_ntox86_64
+box# make -f qnx/Makefile ARCH=aarch64le     # for a Raspberry Pi
+box# make -f qnx/Makefile                    # x86_64, for QEMU
+```
+
+`box#` is the shell inside the container; the repository is `/work`.
+For a second shell in the same box:
+
+```sh
+mac$ docker exec -it ratchet-qnx bash -c ". $HOME/qnx800/qnxsdp-env.sh; exec bash"
+```
+
+The host tools (`make`, for `ratchetctl keygen` and `sign`) should also
+build on the Mac itself with Apple's compiler. If they don't, run `make`
+in the box instead.
+
+### 8.3 Pick a target
+
+Pick one; the rest of this guide is the same once you can `ssh` in.
+
+| Target | When to use it | Notes |
+|---|---|---|
+| **A. Raspberry Pi 4 or 5** | You have one, or can get one today | Fastest and looks best on video. Build with `ARCH=aarch64le` and copy `build-qnx/aarch64le/*` in section 4. |
+| **B. QEMU inside the build box** | No board, no cost | No hardware help on a Mac, so the QNX machine is emulated twice and runs slowly. Give it 15 minutes to boot; if it won't, use C. |
+| **C. A rented x86 Linux server** | B is too slow | Choose one with nested virtualization (KVM). Then follow sections 1 to 7 as written, over SSH. It costs money. |
+
+**A. Raspberry Pi.** QNX's free QNX Everywhere programme has Raspberry Pi 4
+and 5 images that you build from QNX's GitLab project, following its
+"Getting started" page
+(https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/cti/getting_started.html).
+Run that build in the box (`make TARGET=rpi4` or `rpi5`; the first build
+takes 30 minutes or more), then write the `.img` to a microSD card with
+Raspberry Pi Imager on the Mac. Boot the Pi on the same network as the
+Mac and use its IP address as `TARGET`. Ratchet's resource managers need
+root; if the image logs you in as another user, use `su` on the Pi.
+
+**B. QEMU in the box.** Inside the box, section 2 works as written,
+without `sudo`:
+
+```sh
+box# cd /root/qnxvm
+box# ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519
+box# mkqnximage --type=qemu --arch=x86_64 --ssh-ident=$HOME/.ssh/id_ed25519.pub --run=-h
+box# mkqnximage --getip           # this is TARGET
+```
+
+The QNX machine can only be reached from inside the box, so run every
+`laptop$` command in sections 4 to 6 inside the box too (the box has
+Python and the `anthropic` package for the AI writer; pass your key with
+`export ANTHROPIC_API_KEY=...` on the Mac before `docker/qnx-shell.sh`).
+The VM is kept in a Docker volume, so `mkqnximage --run=-h` in
+`/root/qnxvm` starts it again next time. `ratchet-bench` numbers from this
+setup measure the emulation, not QNX, so leave them out of the video.
+
+**C. Rented server.** Use Ubuntu 22.04 and follow sections 1 to 7. Run the
+AI writer on the server too, or on the Mac with
+`--ctl "ssh -J you@SERVER root@TARGET /data/ratchet/ratchetctl"`.

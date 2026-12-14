@@ -1,0 +1,22 @@
+# Ratchet - Linux build box for QNX SDP 8.0 on a Mac (or any non-Linux host).
+# QNX SDP 8.0 host tools need 64-bit x86 Ubuntu 22.04, so this image is
+# amd64 even on an Apple chip (Docker runs it through emulation).
+# The SDP itself is not inside the image: docker/qnx-shell.sh mounts your
+# ~/qnx800 and ~/.qnx (licence) from the Mac.
+# SPDX-License-Identifier: MIT
+
+FROM --platform=linux/amd64 ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        make python3 python3-pip python3-venv \
+        openssh-client ca-certificates file xz-utils \
+        qemu-system-x86 qemu-utils bridge-utils net-tools iproute2 iputils-ping sudo \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /etc/qemu && echo "allow br0" > /etc/qemu/bridge.conf
+
+RUN pip3 install --no-cache-dir anthropic
+
+WORKDIR /work
+CMD ["bash"]

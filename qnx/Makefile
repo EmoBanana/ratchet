@@ -9,10 +9,12 @@ CC      := qcc -Vgcc_nto$(ARCH)
 OUT     := build-qnx/$(ARCH)
 CFLAGS  ?= -O2
 CFLAGS  += -std=gnu99 -Wall -Wextra -Iinclude -Ithird_party/monocypher -Isrc/cmd
+# libham is linked statically, so the target needs only the ham daemon itself
+LIBHAM  := -Wl,-Bstatic -lham -Wl,-Bdynamic
 # set HAM=1 to build ratchetd with a HAM heartbeat (needs libham)
 ifeq ($(HAM),1)
 CFLAGS  += -DRATCHET_HAM
-HAMLIB  := -lham
+HAMLIB  := $(LIBHAM)
 endif
 
 CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c
@@ -48,7 +50,7 @@ $(OUT)/ratchet-bench: $(CORE) $(GATE) $(PLAT) $(MONO) src/cmd/ratchet_bench.c | 
 	$(CC) $(CFLAGS) $^ -o $@
 
 $(OUT)/ratchet-ham: src/platform/qnx/ratchet_ham.c | $(OUT)
-	$(CC) $(CFLAGS) $^ -o $@ -lham
+	$(CC) $(CFLAGS) $^ -o $@ $(LIBHAM)
 
 $(OUT)/test_core: $(CORE) tests/test_core.c | $(OUT)
 	$(CC) $(CFLAGS) $^ -o $@

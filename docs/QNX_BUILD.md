@@ -326,7 +326,9 @@ Mac and use its IP address as `TARGET`. Ratchet's resource managers need
 root; if the image logs you in as another user, use `su` on the Pi.
 
 **B. QEMU in the box.** Inside the box, section 2 works as written,
-without `sudo`:
+without `sudo`. (`docker/qnx-shell.sh` sets up the bridge `br0` and the
+DHCP server that `mkqnximage` needs when the box opens, because QNX's own
+network check fails when run as root.)
 
 ```sh
 box# cd /root/qnxvm

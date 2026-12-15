@@ -22,7 +22,9 @@ fi
 
 mkdir -p "$HOME/.qnx" "$HOME/.ssh"
 
-# --privileged lets mkqnximage set up QEMU's network inside the box.
+# --privileged lets mkqnximage set up QEMU's network inside the box. The box
+# runs QNX's net.sh itself at start (bridge br0 plus dnsmasq for DHCP), because
+# mkqnximage's own check calls net.sh without its arguments when run as root.
 # The SDP is mounted at the same path as on the Mac, so its scripts find
 # themselves. Your SSH keys come in read-only, for logging in to the target.
 # The Linux QNX Software Center (docker/qsc-install.sh) is kept in the
@@ -40,4 +42,4 @@ exec docker run --rm -it --platform linux/amd64 --privileged \
     -e RATCHET_SDP="$SDP" \
     -w /work \
     "$IMAGE" \
-    bash -c "mkdir -p /root/.ssh && cp -n /root/.ssh-mac/id_* /root/.ssh/ 2>/dev/null; chmod 600 /root/.ssh/id_* 2>/dev/null; if [ -f '$SDP/qnxsdp-env.sh' ]; then . '$SDP/qnxsdp-env.sh' >/dev/null; echo 'QNX environment loaded. Repository is /work.'; else echo 'No QNX SDP yet: run docker/qsc-install.sh. Repository is /work.'; fi; exec bash"
+    bash -c "mkdir -p /root/.ssh && cp -n /root/.ssh-mac/id_* /root/.ssh/ 2>/dev/null; chmod 600 /root/.ssh/id_* 2>/dev/null; if [ -f '$SDP/qnxsdp-env.sh' ]; then . '$SDP/qnxsdp-env.sh' >/dev/null; '$SDP/host/common/mkqnximage/qemu/net.sh' /usr/lib/qemu/qemu-bridge-helper /etc/qemu/bridge.conf nat >/dev/null 2>&1 || echo 'note: could not set up the network for mkqnximage'; echo 'QNX environment loaded. Repository is /work.'; else echo 'No QNX SDP yet: run docker/qsc-install.sh. Repository is /work.'; fi; exec bash"

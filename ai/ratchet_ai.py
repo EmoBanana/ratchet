@@ -21,8 +21,12 @@ nothing on the machine.
 Talking to a QNX target from a laptop:
   ratchet_ai.py --ctl "ssh root@192.168.122.50 ratchetctl" write "..."
 
-Credentials: run `ant auth login` once (or set ANTHROPIC_API_KEY). The key is
-never stored by this program.
+Choosing the model (--provider, or RATCHET_PROVIDER; --model, or RATCHET_MODEL):
+  claude   the default. Run `ant auth login` once, or set ANTHROPIC_API_KEY.
+  ollama   a local model through Ollama (default gemma4:12b): nothing leaves the
+           machine and no key is needed. OLLAMA_HOST picks another server.
+  gemini   Google's Gemini API. Set GEMINI_API_KEY.
+No key is ever stored by this program.
 """
 from __future__ import annotations
 
@@ -34,9 +38,18 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
-MODEL = os.environ.get("RATCHET_MODEL", "claude-opus-5-5")
+DEFAULT_MODELS = {
+    "claude": "claude-opus-5-5",
+    "ollama": "gemma4:12b",
+    "gemini": "gemini-3.8-flash",
+}
 MAX_ROUNDS = 4
+FEEDBACK = ("The checker refused that rule:\n{}\n"
+            "Rewrite it so it passes, or answer CANNOT: if the request can't be met by lowering limits.")
 
 SYSTEM_PROMPT = """You write safety rules for Ratchet, a gate that sits between a machine's
 controller and its motors (an excavator or a robot arm). Your rules are checked by a
@@ -126,17 +139,43 @@ def extract(text: str):
     return "none", text.strip()
 
 
+class WriterError(Exception):
+    """The model could not be reached or answered with an error."""
+
+
+def post_json(url: str, body: dict, headers: dict | None = None, timeout: float = 120) -> dict:
+    """POST JSON and return the JSON answer, with only the standard library."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")
+        try:
+            err = json.loads(detail).get("error", detail)
+            detail = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+        except (ValueError, AttributeError):
+            pass
+        raise WriterError(f"HTTP {e.code} from {urllib.parse.urlparse(url).netloc}: {detail.strip()[:300]}")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise WriterError(f"cannot reach {urllib.parse.urlparse(url).netloc}: "
+                          f"{getattr(e, 'reason', e)}")
+
+
 class ClaudeWriter:
     """Calls Claude through the official SDK. Credentials come from
     `ant auth login` or ANTHROPIC_API_KEY; nothing is hard-coded."""
 
-    def __init__(self):
+    def __init__(self, model: str):
         try:
             import anthropic  # noqa: F401
         except ImportError:
-            sys.exit("The AI writer needs the Anthropic SDK: pip install anthropic  (or use --mock)")
+            sys.exit("The Claude writer needs the Anthropic SDK: pip install anthropic  (or use --mock)")
         import anthropic
         self.client = anthropic.Anthropic()
+        self.model = model
+        self.author = "claude"
         self.messages = []
 
     def start(self, prompt: str):
@@ -144,14 +183,12 @@ class ClaudeWriter:
         return self._ask()
 
     def feedback(self, error: str):
-        self.messages.append({"role": "user", "content":
-            "The checker refused that rule:\n" + error +
-            "\nRewrite it so it passes, or answer CANNOT: if the request can't be met by lowering limits."})
+        self.messages.append({"role": "user", "content": FEEDBACK.format(error)})
         return self._ask()
 
     def _ask(self) -> str:
         resp = self.client.beta.messages.create(
-            model=MODEL,
+            model=self.model,
             max_tokens=4000,
             # if a safety classifier declines, let the API retry on another model
             betas=["server-side-fallback-2026-07-01"],
@@ -167,6 +204,96 @@ class ClaudeWriter:
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
 
 
+class OllamaWriter:
+    """A local model served by Ollama (https://ollama.com), such as gemma4:12b.
+    Nothing leaves the machine and no key is needed."""
+
+    def __init__(self, model: str):
+        host = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
+        if "://" not in host:
+            host = "http://" + host
+        self.url = host.rstrip("/") + "/api/chat"
+        self.model = model
+        self.author = model.split(":")[0].replace("/", "-")   # gemma4:12b -> gemma4
+        self.messages = []
+
+    def start(self, prompt: str):
+        self.messages = [{"role": "system", "content": SYSTEM_PROMPT},
+                         {"role": "user", "content": prompt}]
+        return self._ask()
+
+    def feedback(self, error: str):
+        self.messages.append({"role": "user", "content": FEEDBACK.format(error)})
+        return self._ask()
+
+    def _ask(self) -> str:
+        # Thinking models such as gemma4 can think past Ollama's default 4096-token
+        # window and then never stop, so thinking is off unless RATCHET_THINK=1, and
+        # the window and the answer length are set explicitly.
+        body = {"model": self.model, "messages": self.messages, "stream": False,
+                "think": os.environ.get("RATCHET_THINK", "") == "1",
+                "options": {"temperature": 0.2, "num_ctx": 8192, "num_predict": 3000}}
+        try:
+            # a local model can take a while, above all on its first call
+            resp = post_json(self.url, body, timeout=float(os.environ.get("RATCHET_AI_TIMEOUT", 600)))
+        except WriterError as e:
+            if "cannot reach" in str(e):
+                raise WriterError(f"{e} (is Ollama running? start the app or `ollama serve`)")
+            raise
+        text = (resp.get("message") or {}).get("content", "")
+        self.messages.append({"role": "assistant", "content": text})
+        return re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+
+
+class GeminiWriter:
+    """Google's Gemini API, through its generateContent REST endpoint. The key
+    comes from GEMINI_API_KEY (or GOOGLE_API_KEY) and goes in a request header:
+    it is never put in a URL, printed or stored."""
+
+    API = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(self, model: str):
+        self.key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if not self.key:
+            sys.exit("The Gemini writer needs GEMINI_API_KEY set  (or use --mock)")
+        self.url = f"{self.API}/models/{model}:generateContent"
+        self.model = model
+        self.author = "gemini"
+        self.contents = []
+
+    def start(self, prompt: str):
+        self.contents = [{"role": "user", "parts": [{"text": prompt}]}]
+        return self._ask()
+
+    def feedback(self, error: str):
+        self.contents.append({"role": "user", "parts": [{"text": FEEDBACK.format(error)}]})
+        return self._ask()
+
+    def _ask(self) -> str:
+        resp = post_json(self.url, {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                                    "contents": self.contents},
+                         headers={"x-goog-api-key": self.key},
+                         timeout=float(os.environ.get("RATCHET_AI_TIMEOUT", 180)))
+        cands = resp.get("candidates") or []
+        if (resp.get("promptFeedback") or {}).get("blockReason") or not cands:
+            return "CANNOT: the model declined to write this rule."
+        parts = (cands[0].get("content") or {}).get("parts") or []
+        if not parts:
+            return "CANNOT: the model declined to write this rule."
+        # send the turn back as received next round (thought signatures included)
+        self.contents.append({"role": "model", "parts": parts})
+        return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+
+
+WRITERS = {"claude": ClaudeWriter, "ollama": OllamaWriter, "gemini": GeminiWriter}
+
+
+def make_writer(provider: str, model: str | None = None):
+    if provider not in WRITERS:
+        sys.exit(f"unknown provider {provider!r}: use one of {', '.join(WRITERS)}")
+    return WRITERS[provider](model or os.environ.get("RATCHET_MODEL") or DEFAULT_MODELS[provider])
+
+
 class MockWriter:
     """Offline stand-in so the demo and tests run with no network or key.
     It knows a few phrasings; anything else gets a cautious default."""
@@ -174,6 +301,7 @@ class MockWriter:
     def __init__(self):
         self.prompt = ""
         self.rounds = 0
+        self.author = "claude"
 
     def start(self, prompt: str):
         self.prompt = prompt.lower()
@@ -322,7 +450,11 @@ def watch(writer, ctl: Ctl, author: str, once: bool = False, since: int | None =
                       f"\"{status['caps']['speed']['by'] if status else 'unknown'}\". "
                       "Write one rule that makes the machine slow down earlier when people are close, "
                       "for as long as near_miss_count is above zero.")
-            res, detail = write_rule(writer, ctl, prompt, "ai", author)
+            try:
+                res, detail = write_rule(writer, ctl, prompt, "ai", author)
+            except WriterError as e:
+                say("ai", f"model call failed, still watching: {e}")
+                continue
             if res == "loaded":
                 rc, js = ctl.run(["json"])
                 try:
@@ -345,7 +477,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Ratchet AI rule writer")
     ap.add_argument("--ctl", default=None, help="ratchetctl command (e.g. 'ssh root@HOST ratchetctl')")
     ap.add_argument("--mock", action="store_true", help="offline writer, no API key needed")
-    ap.add_argument("--author", default="claude")
+    ap.add_argument("--provider", default=os.environ.get("RATCHET_PROVIDER", "claude"),
+                    help="claude (default), ollama or gemini; or set RATCHET_PROVIDER")
+    ap.add_argument("--model", default=None,
+                    help="model name; default RATCHET_MODEL, else " +
+                         ", ".join(f"{m} for {p}" for p, m in DEFAULT_MODELS.items()))
+    ap.add_argument("--author", default=None, help="name the gate records (default: the model's)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     w = sub.add_parser("write", help="turn plain words into a rule and load it")
     w.add_argument("request", nargs="+")
@@ -358,13 +495,22 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     ctl = Ctl(args.ctl or default_ctl())
-    writer = MockWriter() if args.mock else ClaudeWriter()
+    if args.mock:
+        writer = MockWriter()
+    else:
+        writer = make_writer(args.provider, args.model)
+        say("ai", f"model: {writer.model} ({args.provider})")
+    author = args.author or writer.author
     if args.cmd == "write":
-        status, _ = write_rule(writer, ctl, " ".join(args.request), "ai", args.author, args.dry_run,
-                               not args.no_precheck)
+        try:
+            status, _ = write_rule(writer, ctl, " ".join(args.request), "ai", author, args.dry_run,
+                                   not args.no_precheck)
+        except WriterError as e:
+            say("ai", f"model call failed: {e}  (add --mock to work offline)")
+            return 1
         return 0 if status in ("loaded", "checked") else (2 if status == "cannot" else 1)
     try:
-        watch(writer, ctl, args.author, args.once, args.since)
+        watch(writer, ctl, author, args.once, args.since)
     except KeyboardInterrupt:
         pass
     return 0

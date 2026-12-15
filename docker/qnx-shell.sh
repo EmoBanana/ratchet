@@ -38,6 +38,8 @@ exec docker run --rm -it --platform linux/amd64 --privileged \
     -v ratchet-qnxvm:/root/qnxvm \
     -v ratchet-qsc:/root/qnxinstall \
     -e ANTHROPIC_API_KEY \
+    -e GEMINI_API_KEY \
+    -e RATCHET_PROVIDER \
     -e RATCHET_MODEL \
     -e RATCHET_SDP="$SDP" \
     -w /work \

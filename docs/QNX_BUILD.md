@@ -75,7 +75,7 @@ From the repository root:
 laptop$ source ~/qnx800/qnxsdp-env.sh
 laptop$ make -f qnx/Makefile                 # x86_64, for the QEMU target
 laptop$ ls build-qnx/x86_64
-ratchet-bench  ratchet-console  ratchet-ham  ratchet-motor  ratchetctl  ratchetd  test_core  test_gate
+i2c-ratchet-motor  ratchet-bench  ratchet-console  ratchet-ham  ratchet-motor  ratchetctl  ratchetd  test_core  test_gate
 ```
 
 For an ARM board such as a Raspberry Pi 4 running QNX 8.0:

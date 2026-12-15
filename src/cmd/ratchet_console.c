@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/time.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -111,6 +112,26 @@ static void bar(double v, double max, int width, const char *color)
     printf("\033[0m");
 }
 
+static void on_alarm(int sig)
+{
+    (void)sig;
+    rt_client_timed_out = 1;
+}
+
+/* One request to the gate, given up after 300 ms: a gate that hangs must not
+ * freeze the operator's screen, which reads the drive directly and shows
+ * GATE NOT RESPONDING instead. */
+static int ask_gate(const char *gate, const char *req, char *out, size_t cap)
+{
+    struct itimerval on = {{0, 0}, {0, 300000}}, off = {{0, 0}, {0, 0}};
+    int r;
+    rt_client_timed_out = 0;
+    setitimer(ITIMER_REAL, &on, NULL);
+    r = rt_client_request(gate, req, out, cap);
+    setitimer(ITIMER_REAL, &off, NULL);
+    return rt_client_timed_out ? -1 : r;
+}
+
 static unsigned long long field(const char *s, const char *key)
 {
     const char *p = strstr(s, key);
@@ -136,6 +157,13 @@ int main(int argc, char **argv)
     memset(logs, 0, sizeof logs);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = on_alarm;          /* no SA_RESTART: the alarm interrupts a blocked request */
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGALRM, &sa, NULL);
+    }
     raw_mode();
     printf("\033[2J\033[?25l");
 
@@ -170,10 +198,10 @@ int main(int argc, char **argv)
 
         if (person < 0) snprintf(req, sizeof req, "SENSE person_mm=none flags=%u", flags);
         else snprintf(req, sizeof req, "SENSE person_mm=%u flags=%u", (unsigned)person, flags);
-        gate_ok = rt_client_request(gate, req, resp, sizeof resp) == 0 && !strncmp(resp, "OK", 2);
+        gate_ok = ask_gate(gate, req, resp, sizeof resp) == 0 && !strncmp(resp, "OK", 2);
         snprintf(req, sizeof req, "CMD %u", operator_on ? (unsigned)speed_ask : 0u);
-        if (gate_ok) rt_client_request(gate, req, resp, sizeof resp);
-        if (gate_ok) gate_ok = rt_client_request(gate, "DASH", resp, sizeof resp) == 0 && !strncmp(resp, "OK", 2);
+        if (gate_ok) ask_gate(gate, req, resp, sizeof resp);
+        if (gate_ok) gate_ok = ask_gate(gate, "DASH", resp, sizeof resp) == 0 && !strncmp(resp, "OK", 2);
         motor_get(motor, &drive, &trips);
 
         if (gate_ok) {
@@ -183,7 +211,7 @@ int main(int argc, char **argv)
             if (ls != log_seen) {
                 char lr[32], *line;
                 snprintf(lr, sizeof lr, "LOG %u", log_seen);
-                if (rt_client_request(gate, lr, logbuf, sizeof logbuf) == 0) {
+                if (ask_gate(gate, lr, logbuf, sizeof logbuf) == 0) {
                     line = strchr(logbuf, '\n');
                     while (line && *++line) {
                         char *e = strchr(line, '\n');

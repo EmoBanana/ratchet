@@ -17,11 +17,13 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+volatile sig_atomic_t rt_client_timed_out;
+
 static int write_all(int fd, const char *p, size_t n)
 {
     while (n) {
         ssize_t w = write(fd, p, n);
-        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        if (w < 0) { if (errno == EINTR && !rt_client_timed_out) continue; return -1; }
         p += w;
         n -= (size_t)w;
     }
@@ -64,7 +66,7 @@ int rt_client_request(const char *path, const char *req, char *out, size_t cap)
     free(line);
     for (;;) {
         ssize_t r = read(fd, out + got, cap - 1 - got);
-        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == EINTR && !rt_client_timed_out) continue;
         if (r <= 0) break;
         got += (size_t)r;
         if (got >= cap - 1) break;

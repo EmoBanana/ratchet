@@ -184,15 +184,17 @@ close), `n` nobody, `r` rain, `t` night, `o` operator on or off, `q` quit.
 
 ```sh
 laptop$ cd ai
-laptop$ pip install anthropic
-laptop$ ant auth login            # or: export ANTHROPIC_API_KEY=...
 laptop$ CTL="ssh root@TARGET /data/ratchet/ratchetctl"
 laptop$ python3 ratchet_ai.py --ctl "$CTL" write "slow to walking pace near people"
 laptop$ python3 ratchet_ai.py --ctl "$CTL" watch      # near-miss cards
 ```
 
-Add `--mock` to work offline. `RATCHET_MODEL` picks the model (default
-`claude-opus-5-5`).
+This uses Claude: first `pip install anthropic`, then `ant auth login` (or
+`export ANTHROPIC_API_KEY=...`). For a local model, install Ollama, run
+`ollama pull gemma4:12b` and add `--provider ollama`. For Gemini,
+`export GEMINI_API_KEY=...` and add `--provider gemini`. `RATCHET_PROVIDER`
+sets the provider for every command and `RATCHET_MODEL` the model. Add
+`--mock` to work offline.
 
 ### 6.5 Removing a rule with the supervisor's approval
 
@@ -349,7 +351,9 @@ box# mkqnximage --getip           # this is TARGET
 The QNX machine can only be reached from inside the box, so run every
 `laptop$` command in sections 4 to 6 inside the box too (the box has
 Python and the `anthropic` package for the AI writer; pass your key with
-`export ANTHROPIC_API_KEY=...` on the Mac before `docker/qnx-shell.sh`).
+`export ANTHROPIC_API_KEY=...` or `export GEMINI_API_KEY=...` on the Mac
+before `docker/qnx-shell.sh`. To use Ollama running on the Mac, run
+`export OLLAMA_HOST=host.docker.internal:11434` in the box).
 The VM is kept in a Docker volume, so `mkqnximage --run=-h` in
 `/root/qnxvm` starts it again next time. `ratchet-bench` numbers from this
 setup measure the emulation, not QNX, so leave them out of the video.

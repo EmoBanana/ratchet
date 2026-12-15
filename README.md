@@ -68,10 +68,18 @@ python3 ai/ratchet_ai.py --mock watch          # writes a rule after each near m
 demo/stop.sh
 ```
 
-Drop `--mock` to use Claude: `pip install anthropic`, then
-`ant auth login` or set `ANTHROPIC_API_KEY`. The model comes from
-`RATCHET_MODEL` (default `claude-opus-5-5`). No key is stored anywhere in
-this repository.
+Drop `--mock` to use a real model. `--provider` (or `RATCHET_PROVIDER`)
+picks where it runs:
+
+- `claude` (the default): `pip install anthropic`, then `ant auth login` or
+  set `ANTHROPIC_API_KEY`.
+- `ollama`: a local model through [Ollama](https://ollama.com), by default
+  `gemma4:12b`. Nothing leaves the machine and no key is needed.
+- `gemini`: Google's Gemini API. Set `GEMINI_API_KEY`.
+
+`--model` (or `RATCHET_MODEL`) picks the model. No key is stored anywhere in
+this repository, and the gate trusts no model: every rule is checked the
+same way, whoever wrote it.
 
 ## On QNX 8.0
 

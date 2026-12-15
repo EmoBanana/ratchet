@@ -238,9 +238,10 @@ The gate checks clang's output exactly as it checks anything else.
 python3 ai/ratchet_ai.py --mock write "gentler moves in the rain"
 ```
 
-`--mock` uses an offline stand-in. With `pip install anthropic` and
-`ant auth login` (or `ANTHROPIC_API_KEY` set), drop `--mock` to use
-Claude. If the AI's rule is refused, the refusal reason goes back to it
+`--mock` uses an offline stand-in. Drop it to use a real model: Claude by
+default (`pip install anthropic`, then `ant auth login` or
+`ANTHROPIC_API_KEY`), `--provider ollama` for a local model such as
+Gemma 4, or `--provider gemini` with `GEMINI_API_KEY` set. If the AI's rule is refused, the refusal reason goes back to it
 and it tries again. Ask it to "remove all limits" and it declines; and if
 it ever did write such a rule, the checker would refuse it.
 

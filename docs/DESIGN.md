@@ -253,10 +253,17 @@ prints a card for the supervisor: what happened, the rule that was added,
 the cost so far (from `ratchetctl review`), and the choice to keep, adjust
 or remove it. Removing still needs the signed approval above.
 
-The writer uses the Anthropic API with the model in `RATCHET_MODEL`
-(default `claude-opus-5-5`) and reads credentials from the environment
-(`ant auth login` or `ANTHROPIC_API_KEY`). No key is stored in the code.
-`--mock` swaps in an offline writer for tests and rehearsals.
+The writer talks to Claude through the Anthropic API by default, to a local
+model through Ollama (`--provider ollama`, default `gemma4:12b`), or to
+Google's Gemini API (`--provider gemini`); `RATCHET_MODEL` picks the model.
+Credentials come from the environment (`ant auth login` or
+`ANTHROPIC_API_KEY`; `GEMINI_API_KEY`), and Ollama needs none. No key is
+stored in the code. The choice of model changes nothing about safety: the
+gate checks every rule the same way, whoever wrote it. Local models get two
+extra guards: thinking is off unless `RATCHET_THINK=1`, because a thinking
+model can overrun Ollama's context window and never stop, and the answer
+length is capped. `--mock` swaps in an offline writer for tests and
+rehearsals.
 
 The AI has no removal path at all: the script never calls `REMOVE`.
 

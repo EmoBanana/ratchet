@@ -32,7 +32,7 @@ else
 $(info note: QNX HAM is not installed (package com.qnx.qnx800.target.os_services.ham), so ratchet-ham is skipped)
 endif
 
-all: $(OUT)/ratchetd $(OUT)/ratchetctl $(OUT)/ratchet-motor $(OUT)/ratchet-console $(OUT)/ratchet-bench $(HAMBIN) $(OUT)/test_core $(OUT)/test_gate
+all: $(OUT)/ratchetd $(OUT)/ratchetctl $(OUT)/ratchet-motor $(OUT)/i2c-ratchet-motor $(OUT)/ratchet-console $(OUT)/ratchet-bench $(HAMBIN) $(OUT)/test_core $(OUT)/test_gate
 
 $(OUT):
 	mkdir -p $(OUT)
@@ -45,6 +45,11 @@ $(OUT)/ratchetctl: $(CORE) $(PLAT) src/gate/gate.c src/gate/proto.c $(MONO) src/
 
 $(OUT)/ratchet-motor: src/motor/motor_sim.c $(PLAT) src/platform/qnx/motor_resmgr.c | $(OUT)
 	$(CC) $(CFLAGS) $^ -o $@
+
+# an I2C bus driver built with QNX's I2C driver framework, with the motor's
+# controller chip simulated on its bus; libi2c-master supplies main()
+$(OUT)/i2c-ratchet-motor: src/motor/motor_sim.c $(PLAT) src/platform/qnx/i2c_motor_chip.c | $(OUT)
+	$(CC) $(CFLAGS) $^ -o $@ -li2c-master -lsecpol
 
 $(OUT)/ratchet-console: src/cmd/client.c src/cmd/ratchet_console.c | $(OUT)
 	$(CC) $(CFLAGS) $^ -o $@ -lsocket

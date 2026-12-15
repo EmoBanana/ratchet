@@ -135,11 +135,18 @@ and attack rule.
 
 Built for the QNX Global Hackathon 2026 (low-level software track).
 
-- Linux host build: complete and tested. macOS should build the same way
-  but has not been tried yet.
-- QNX 8.0 build: the QNX-specific files follow the QNX 8.0 APIs and are
-  being brought up on QEMU; see the checklist in
-  [docs/QNX_BUILD.md](docs/QNX_BUILD.md#7-what-to-check-on-the-first-qnx-build).
+- QNX 8.0: runs on a QNX 8.0 x86_64 target in QEMU. The tests pass there,
+  and the demo works end to end: rules written by an AI and checked as eBPF
+  bytecode by the verifier, the console, signed removal, and the gate
+  restarted by HAM after a crash or a hang. Built for x86_64 and aarch64le.
+- Low-level software: the drive reaches its motor through an I2C bus
+  driver built with the QNX driver development kit's I2C framework
+  (`libi2c-master`), with the motor-controller chip simulated on that bus.
+  The gate and the drive are QNX resource managers.
+- Mac with an Apple chip: tried and working. The QNX tools run in Docker
+  and the QNX target in QEMU straight on the Mac
+  ([docs/QNX_BUILD.md](docs/QNX_BUILD.md) section 8).
+- Linux and macOS host builds: complete and tested.
 - This is a prototype, not a certified safety function. On a real machine
   it would add to, never replace, the certified emergency stop.
 

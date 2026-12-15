@@ -295,6 +295,11 @@ box# make -f qnx/Makefile                    # x86_64, for QEMU
 ```
 
 `box#` is the shell inside the container; the repository is `/work`.
+
+HAM is a separate SDP package that the base install leaves out, so the
+build skips `ratchet-ham` with a note (section 6.2 has a shell-loop
+alternative). To build it, add the package and run `make` again:
+`box# docker/qsc-install.sh --add com.qnx.qnx800.target.os_services.ham`.
 For a second shell in the same box:
 
 ```sh

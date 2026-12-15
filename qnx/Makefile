@@ -20,7 +20,14 @@ GATE    := src/gate/gate.c src/gate/proto.c src/motor/motor_sim.c
 PLAT    := src/platform/host/plat_posix.c
 MONO    := third_party/monocypher/monocypher.c
 
-all: $(OUT)/ratchetd $(OUT)/ratchetctl $(OUT)/ratchet-motor $(OUT)/ratchet-console $(OUT)/ratchet-bench $(OUT)/ratchet-ham $(OUT)/test_core $(OUT)/test_gate
+# ratchet-ham needs QNX's HAM, which is a separate SDP package; skip it if absent
+ifneq ($(wildcard $(QNX_TARGET)/usr/include/ha/ham.h),)
+HAMBIN  := $(OUT)/ratchet-ham
+else
+$(info note: QNX HAM is not installed (package com.qnx.qnx800.target.os_services.ham), so ratchet-ham is skipped)
+endif
+
+all: $(OUT)/ratchetd $(OUT)/ratchetctl $(OUT)/ratchet-motor $(OUT)/ratchet-console $(OUT)/ratchet-bench $(HAMBIN) $(OUT)/test_core $(OUT)/test_gate
 
 $(OUT):
 	mkdir -p $(OUT)

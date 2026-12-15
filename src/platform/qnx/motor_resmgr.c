@@ -15,6 +15,10 @@
  *   watchdog                   a 100 Hz timer pulse steps the model; with no
  *                              setpoint for --watchdog-ms the drive brakes
  *                              to a stop by itself.
+ *   --i2c /dev/i2cN            the motor is not simulated here but behind a
+ *                              motor-controller chip on an I2C bus, reached
+ *                              with the standard I2C devctls (see
+ *                              i2c_motor_chip.c); the chip runs the watchdog.
  *
  * Built only with qcc for QNX; NOT compiled or run in the development
  * container. See docs/QNX_BUILD.md.
@@ -26,7 +30,10 @@ struct mo_ocb;
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
 
+#include <devctl.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <hw/i2c.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -36,6 +43,7 @@ struct mo_ocb;
 #include <unistd.h>
 
 #include "ratchet/gate.h"
+#include "ratchet/i2c_motor.h"
 #include "ratchet/motor.h"
 #include "ratchet/qnx_motor_msg.h"
 
@@ -43,7 +51,39 @@ struct mo_ocb;
 
 typedef struct mo_ocb { iofunc_ocb_t hdr; char text[96]; size_t len, off; int filled; } mo_ocb_t;
 
-static rt_motor_sim_t M;
+static rt_motor_sim_t M;   /* the motor, or the chip's last status with --i2c */
+static int I2C = -1;       /* the I2C bus to the motor-controller chip */
+
+static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* one I2C exchange with the chip: a COMMAND (when cmd) or the STATUS
+ * register number, then read STATUS back into M */
+static int chip_xfer(int cmd, uint32_t speed, uint32_t force)
+{
+    struct { i2c_sendrecv_t h; uint8_t d[RT_I2C_MOTOR_STATUS_LEN]; } x;
+    memset(&x, 0, sizeof x);
+    x.h.slave.addr = RT_I2C_MOTOR_ADDR;
+    x.h.slave.fmt = I2C_ADDRFMT_7BIT;
+    x.h.recv_len = RT_I2C_MOTOR_STATUS_LEN;
+    x.h.stop = 1;
+    if (speed > 0xffff) speed = 0xffff;
+    if (force > 0xffff) force = 0xffff;
+    if (cmd) {
+        x.d[0] = RT_I2C_MOTOR_COMMAND;
+        x.d[1] = (uint8_t)speed; x.d[2] = (uint8_t)(speed >> 8);
+        x.d[3] = (uint8_t)force; x.d[4] = (uint8_t)(force >> 8);
+        x.h.send_len = 5;
+    } else {
+        x.d[0] = RT_I2C_MOTOR_STATUS;
+        x.h.send_len = 1;
+    }
+    if (devctl(I2C, DCMD_I2C_SENDRECV, &x, sizeof x, NULL) != EOK) return -1;
+    M.speed = get32(x.d) / 10.0;
+    M.pos_mm = get32(x.d + 4);
+    M.trips = get32(x.d + 8);
+    M.setpoint = get32(x.d + 12);
+    return 0;
+}
 
 static mo_ocb_t *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr) { (void)ctp; (void)attr; return calloc(1, sizeof(mo_ocb_t)); }
 static void ocb_free(mo_ocb_t *o) { free(o); }
@@ -57,6 +97,7 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, mo_ocb_t *ocb)
     if ((status = iofunc_read_verify(ctp, msg, &ocb->hdr, NULL)) != EOK) return status;
     if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) return ENOSYS;
     if (!ocb->filled) {
+        if (I2C >= 0 && chip_xfer(0, 0, 0)) return EIO;
         ocb->len = (size_t)snprintf(ocb->text, sizeof ocb->text, "OK %.1f %.0f %llu %.0f\n",
                                     M.speed, M.pos_mm, (unsigned long long)M.trips, M.setpoint);
         ocb->filled = 1;
@@ -80,9 +121,13 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, mo_ocb_t *ocb)
     if (!(ocb->hdr.ioflag & _IO_FLAG_WR)) return EPERM;   /* only the gate opens it for writing */
     if (msg->i.nbytes < sizeof *m) return EINVAL;
     m = _DEVCTL_DATA(msg->i);
-    now = rt_now_ns();
-    rt_motor_sim_step(&M, now);
-    rt_motor_sim_set(&M, m->speed, m->force, now);
+    if (I2C >= 0) {
+        if (chip_xfer(1, m->speed, m->force)) return EIO;
+    } else {
+        now = rt_now_ns();
+        rt_motor_sim_step(&M, now);
+        rt_motor_sim_set(&M, m->speed, m->force, now);
+    }
     m->meas_speed = M.speed;
     m->pos_mm = M.pos_mm;
     m->trips = M.trips;
@@ -94,7 +139,8 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, mo_ocb_t *ocb)
 static int on_step(message_context_t *ctp, int code, unsigned flags, void *handle)
 {
     (void)ctp; (void)code; (void)flags; (void)handle;
-    rt_motor_sim_step(&M, rt_now_ns());
+    if (I2C >= 0) chip_xfer(0, 0, 0);   /* keeps the chip's status fresh */
+    else rt_motor_sim_step(&M, rt_now_ns());
     return 0;
 }
 
@@ -103,7 +149,7 @@ int main(int argc, char **argv)
     static resmgr_connect_funcs_t cfuncs;
     static resmgr_io_funcs_t iofuncs;
     static iofunc_attr_t attr;
-    const char *path = "/dev/motor0";
+    const char *path = "/dev/motor0", *i2c = NULL;
     uint32_t wd = 200;
     int owner_uid = -1, k, coid;
     resmgr_attr_t rattr;
@@ -118,9 +164,14 @@ int main(int argc, char **argv)
         if (!strcmp(argv[k], "--path") && k + 1 < argc) path = argv[++k];
         else if (!strcmp(argv[k], "--watchdog-ms") && k + 1 < argc) wd = (uint32_t)atoi(argv[++k]);
         else if (!strcmp(argv[k], "--owner-uid") && k + 1 < argc) owner_uid = atoi(argv[++k]);
-        else { fprintf(stderr, "usage: ratchet-motor [--path /dev/motor0] [--watchdog-ms N] [--owner-uid UID]\n"); return 2; }
+        else if (!strcmp(argv[k], "--i2c") && k + 1 < argc) i2c = argv[++k];
+        else { fprintf(stderr, "usage: ratchet-motor [--path /dev/motor0] [--watchdog-ms N] [--owner-uid UID] [--i2c /dev/i2cN]\n"); return 2; }
     }
     rt_motor_sim_init(&M, wd);
+    if (i2c) {
+        if ((I2C = open(i2c, O_RDWR)) < 0) { perror(i2c); return 1; }
+        if (chip_xfer(0, 0, 0)) { fprintf(stderr, "ratchet-motor: no motor-controller chip at 0x%x on %s\n", RT_I2C_MOTOR_ADDR, i2c); return 1; }
+    }
 
     dpp = dispatch_create_channel(-1, 0);
     if (!dpp) { perror("dispatch_create_channel"); return 1; }
@@ -145,7 +196,8 @@ int main(int argc, char **argv)
     timer_settime(timer, 0, &its, NULL);
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
 
-    fprintf(stderr, "ratchet-motor: simulated drive at %s, watchdog %u ms\n", path, wd);
+    if (i2c) fprintf(stderr, "ratchet-motor: drive at %s, motor-controller chip at 0x%x on %s, watchdog %u ms\n", path, RT_I2C_MOTOR_ADDR, i2c, RT_I2C_MOTOR_WD_MS);
+    else fprintf(stderr, "ratchet-motor: simulated drive at %s, watchdog %u ms\n", path, wd);
     ctp = dispatch_context_alloc(dpp);
     for (;;) {
         if ((ctp = dispatch_block(ctp)) == NULL) { perror("dispatch_block"); return 1; }

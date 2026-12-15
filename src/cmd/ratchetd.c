@@ -56,12 +56,13 @@ int main(int argc, char **argv)
     static rt_gate_t g; /* large: keep it off the stack */
     rt_limits_t lim;
     rt_motor_if_t mi;
-    rt_server_cfg_t cfg = {DEFAULT_LISTEN, 100, 40, 0};
+    rt_server_cfg_t cfg = {DEFAULT_LISTEN, 100, 40, 0, NULL};
     const char *machine = "excavator-1", *state = DEFAULT_STATE, *motor = DEFAULT_MOTOR, *keyfile = NULL;
     uint8_t pk[32];
     long nm_mm = -1, nm_speed = -1, cmd_to = -1, sense_to = -1;
     int k, rc;
 
+    cfg.argv = argv;
     rt_limits_default(&lim);
     for (k = 1; k < argc; k++) {
         const char *a = argv[k], *v = k + 1 < argc ? argv[k + 1] : NULL;

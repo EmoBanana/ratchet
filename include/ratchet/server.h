@@ -19,6 +19,7 @@ typedef struct rt_server_cfg {
     uint32_t    tick_hz;      /* control loop rate                        */
     int         priority;     /* QNX: SCHED_FIFO priority of the tick     */
     int         verbose;
+    char *const *argv;        /* QNX: the gate's own command line, so HAM can restart it */
 } rt_server_cfg_t;
 
 /* Shared by both platforms: one control tick. */

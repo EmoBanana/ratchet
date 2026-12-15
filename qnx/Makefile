@@ -11,7 +11,10 @@ CFLAGS  ?= -O2
 CFLAGS  += -std=gnu99 -Wall -Wextra -Iinclude -Ithird_party/monocypher -Isrc/cmd
 # libham is linked statically, so the target needs only the ham daemon itself
 LIBHAM  := -Wl,-Bstatic -lham -Wl,-Bdynamic
-# set HAM=1 to build ratchetd with a HAM heartbeat (needs libham)
+# ratchetd sends HAM a heartbeat when HAM is installed (HAM=0 turns it off)
+ifneq ($(wildcard $(QNX_TARGET)/usr/include/ha/ham.h),)
+HAM     ?= 1
+endif
 ifeq ($(HAM),1)
 CFLAGS  += -DRATCHET_HAM
 HAMLIB  := $(LIBHAM)

@@ -49,6 +49,65 @@ struct rt_ocb;
 
 #define PULSE_TICK (_PULSE_CODE_MINAVAIL + 1)
 
+#ifdef RATCHET_HAM
+/* QNX's High Availability Manager. When it runs, the gate registers itself:
+ * HAM restarts the gate with the same command line if it dies, and kills it
+ * if its heartbeat stops for HAM_MISS_HIGH beats, so a gate that hangs is
+ * restarted too. The drive's own watchdog has stopped the machine long
+ * before (200 ms). HAM refuses heartbeat periods under one second (EINVAL,
+ * QNX 8.0 HAM 0.0.2). The name is the one ratchet-ham uses, whose entry
+ * this replaces. */
+#define HAM_NAME      "ratchetd"
+#define HAM_BEAT_MS   1000
+#define HAM_MISS_LOW  1
+#define HAM_MISS_HIGH 2
+static unsigned hb_every, hb_count;
+
+static void ham_register(const rt_server_cfg_t *cfg)
+{
+    char line[1024];
+    size_t n = 0;
+    int k;
+    ham_entity_t *e;
+    ham_condition_t *dead, *hung;
+
+    for (k = 0; cfg->argv && cfg->argv[k]; k++) {
+        size_t len = strlen(cfg->argv[k]);
+        if (strchr(cfg->argv[k], ' ') || n + len + 2 > sizeof line) {
+            fprintf(stderr, "ratchetd: not registered with HAM: its command line has spaces or is too long\n");
+            return;
+        }
+        if (k) line[n++] = ' ';
+        memcpy(line + n, cfg->argv[k], len + 1);
+        n += len;
+    }
+    if (!n || line[0] != '/') {
+        fprintf(stderr, "ratchetd: not registered with HAM: start it with a full path so HAM can restart it\n");
+        return;
+    }
+    ham_detach_name(0, HAM_NAME, 0);   /* the entry of the gate before, or ratchet-ham's */
+    errno = 0;
+    if ((e = ham_attach_self(HAM_NAME, HAM_BEAT_MS * 1000000ull, HAM_MISS_LOW, HAM_MISS_HIGH, 0)) == NULL) {
+        fprintf(stderr, "ratchetd: not registered with HAM (%s)\n", errno == ENOENT ? "HAM is not running" : strerror(errno));
+        return;
+    }
+    dead = ham_condition(e, CONDDEATH, "died", 0);
+    hung = ham_condition(e, CONDHBEATMISSEDHIGH, "hung", 0);
+    if (!dead || !ham_action_restart(dead, "restart", line, 0) ||
+        !hung || !ham_action_notify_signal(hung, "kill", 0, getpid(), SIGKILL, 0, 0, 0)) {
+        fprintf(stderr, "ratchetd: HAM did not take the restart and heartbeat rules (%s)\n", strerror(errno));
+        ham_detach_self(e, 0);
+        return;
+    }
+    hb_every = cfg->tick_hz * HAM_BEAT_MS / 1000;
+    fprintf(stderr, "ratchetd: HAM restarts the gate if it dies, and if it hangs for %d s\n",
+            HAM_BEAT_MS * HAM_MISS_HIGH / 1000);
+    ham_condition_handle_free(dead);
+    ham_condition_handle_free(hung);
+    ham_entity_handle_free(e);
+}
+#endif
+
 typedef struct rt_ocb {
     iofunc_ocb_t hdr;     /* must be first */
     char  *req;
@@ -141,7 +200,7 @@ static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handl
     (void)ctp; (void)code; (void)flags; (void)handle;
     rt_server_tick(G, MI, &W, rt_now_ns());
 #ifdef RATCHET_HAM
-    ham_heartbeat();
+    if (hb_every && ++hb_count >= hb_every) { hb_count = 0; ham_heartbeat(); }
 #endif
     return 0;
 }
@@ -218,9 +277,7 @@ int rt_server_run(rt_gate_t *g, rt_motor_if_t *mi, const rt_server_cfg_t *cfg)
         fprintf(stderr, "ratchetd: could not set SCHED_FIFO priority %d\n", cfg->priority);
 
 #ifdef RATCHET_HAM
-    /* HAM heartbeat: if ticks stop for 3 periods, HAM restarts us */
-    if (ham_attach_self("ratchetd", period_ns, 3, 5, 0) == NULL)
-        fprintf(stderr, "ratchetd: HAM not running; no heartbeat monitoring\n");
+    ham_register(cfg);
 #endif
 
     drop_abilities();

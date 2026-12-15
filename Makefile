@@ -4,6 +4,10 @@
 CC      ?= cc
 CFLAGS  ?= -O2
 RCFLAGS := $(CFLAGS) -std=c99 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Iinclude -Ithird_party/monocypher -Isrc/cmd
+# macOS hides mkdtemp() and friends when _POSIX_C_SOURCE is set; this brings them back
+ifeq ($(shell uname -s),Darwin)
+RCFLAGS += -D_DARWIN_C_SOURCE
+endif
 BUILD   := build
 
 CORE    := src/vm/verify.c src/vm/vm.c src/vm/ctx.c src/vm/isa_text.c src/vm/elf.c src/rdl/rdl.c

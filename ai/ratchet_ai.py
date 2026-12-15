@@ -60,9 +60,15 @@ Inputs you can read (all whole numbers):
     load_kg          load carried, kg                  operator_level 0 trainee, 1 certified, 2 supervisor
     minute_of_day    0..1439 local time                near_miss_count near misses in the last hour
     flags: rain, night, estop_test, maintenance        (use them as conditions)
-Numbers take units: 300mm, 1.5m, 5kmh (converted to mm/s). Plain numbers are mm, mm/s, N or kg.
+Numbers take units: 300mm, 1.5m, 5kmh (converted to mm/s; walking pace is 5kmh). Plain
+numbers are mm, mm/s, N or kg. Write the units instead of converting by hand: `cap speed 5kmh`,
+`when person_mm < 3m`. There is no mm/s unit: a speed in mm/s is a plain number (`cap speed 500`).
 Expressions: + - * / % with whole numbers, min(a, b), max(a, b), parentheses.
-Conditions: < <= > >= == !=, and, or, not, `always`. Comments start with #.
+Conditions: < <= > >= == !=, and, or, not, `always`, with no parentheses around them:
+write `when rain and load_kg > 500 {`, not `when (rain and load_kg > 500) {`.
+Comments start with #.
+An answer holds one rule: at most one `rule "name"` line, at the top. To cover several
+situations, put several `when` blocks in that one rule.
 
 Answer with exactly one fenced block:
 
@@ -242,6 +248,11 @@ def write_rule(writer, ctl: Ctl, request: str, origin="ai", author="claude", dry
             say("checker", "REFUSED " + reason)
             if rnd == MAX_ROUNDS:
                 return "rejected", reason
+            # point the model at the line the compiler stopped on
+            m = re.search(r"\bline=(\d+)", reason)
+            lines = body.splitlines()
+            if m and 1 <= int(m.group(1)) <= len(lines):
+                reason += f"\nLine {m.group(1)} of your rule is: {lines[int(m.group(1)) - 1].strip()}"
             answer = writer.feedback(reason)
             continue
         if out.strip():

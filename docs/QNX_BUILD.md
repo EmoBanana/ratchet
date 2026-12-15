@@ -180,7 +180,7 @@ close), `n` nobody, `r` rain, `t` night, `o` operator on or off, `q` quit.
 ### 6.4 The AI rule writer (on the laptop)
 
 ```sh
-laptop$ cd qnx-entry/ai
+laptop$ cd ai
 laptop$ pip install anthropic
 laptop$ ant auth login            # or: export ANTHROPIC_API_KEY=...
 laptop$ CTL="ssh root@TARGET /data/ratchet/ratchetctl"

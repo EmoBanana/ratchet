@@ -242,6 +242,7 @@ static val_t atom(cc_t *c)
     if (c->tok.kind == TK_IDENT) {
         char name[64];
         const rt_field_t *f;
+        int name_line = c->tok.line;   /* the name's own line, for errors */
         snprintf(name, sizeof name, "%s", c->tok.text);
         next(c);
         if (!strcmp(name, "min") || !strcmp(name, "max")) {
@@ -276,7 +277,7 @@ static val_t atom(cc_t *c)
         }
         if (!strcmp(name, "nobody")) { v.is_const = 1; v.k = RT_NONE; return v; }
         f = rt_field_by_name(name);
-        if (!f) die(c, "unknown name '%s' (inputs are fields like person_mm, req_speed, load_kg)", name);
+        if (!f) { c->tok.line = name_line; die(c, "unknown name '%s' (inputs are fields like person_mm, req_speed, load_kg)", name); }
         v.reg = push_reg(c);
         emit(c, RT_LDXW(v.reg, 1, (int16_t)f->offset));
         return v;

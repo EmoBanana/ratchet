@@ -303,6 +303,8 @@ static void test_rdl(void)
     free(r.code); r.code = NULL;
     CHECK(rdl_compile("cap speed 1.5\n", &r) != 0, "decimal without unit refused: %s", r.err);
     CHECK(rdl_compile("cap speed foo\n", &r) != 0 && strstr(r.err, "unknown"), "unknown name: %s", r.err);
+    CHECK(rdl_compile("rule \"x\"\nwhen rain {\n    cap speed 500mm/s\n}\n", &r) != 0 && r.err_line == 3,
+          "an unknown name is reported on its own line (got line %d)", r.err_line);
     CHECK(rdl_compile("when person_mm < 3m cap speed 1\n", &r) != 0, "missing brace: %s", r.err);
     CHECK(rdl_compile("cap speed 5 / 0\n", &r) != 0, "division by zero: %s", r.err);
     CHECK(rdl_compile("when person_mm < 3m { cap speed 1\n", &r) != 0 && r.err_line >= 1, "unterminated block");

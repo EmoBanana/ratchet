@@ -92,7 +92,7 @@ On the target the gate is a resource manager at `/dev/ratchet` and the
 drive is a separate resource manager at `/dev/motor0` that only the gate
 may command. The gate's control tick is a timer pulse at `SCHED_FIFO`
 priority, it drops its spawn, fork, hardware and pathspace abilities after
-start-up, and HAM restarts it if it dies.
+start-up, and HAM restarts it if it dies or hangs.
 
 Full step-by-step setup with QEMU: [docs/QNX_BUILD.md](docs/QNX_BUILD.md).
 On a Mac, `docker/qnx-shell.sh` gives you the Linux build box that QNX's

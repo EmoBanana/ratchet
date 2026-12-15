@@ -9,8 +9,8 @@ talking to it over SSH.
 2026 they were first compiled with SDP 8.0 and run on a QNX 8.0 x86_64 VM
 (section 8, option B2): `test_core` and `test_gate` pass there, and the drive,
 the gate, rule loading, signed removal, the console, the bench and the kill
-test work. `ratchet-ham` and `HAM=1` are still untested, because HAM was not
-installed. Everything else (checker, rules, gate, AI writer, tests) is plain
+test work, with QNX's High Availability Manager restarting a gate that
+was killed or that hung. Everything else (checker, rules, gate, AI writer, tests) is plain
 C or Python and has been built and tested on Linux and macOS. Section 7 lists
 what to check on a new QNX build.
 
@@ -148,6 +148,32 @@ qnx# ./ratchet-ham "/data/ratchet/ratchetd --state /data/ratchet/state --supervi
 HAM now starts and restarts: /data/ratchet/ratchetd ...
 ```
 
+If your image has no `ham` (the `mkqnximage` VM in section 8 has none),
+copy it from the SDP once it has the HAM package (section 8.2). `ham` needs
+only libraries that are already on the target; `hamctrl`, which stops HAM,
+needs `libham.so.2` beside it:
+
+```sh
+laptop$ T=~/qnx800/target/qnx/x86_64          # aarch64le for an ARM board
+laptop$ ssh root@TARGET mkdir -p /data/ratchet/ham
+laptop$ scp $T/usr/sbin/ham $T/usr/sbin/hamctrl $T/usr/lib/libham.so.2 root@TARGET:/data/ratchet/ham/
+qnx# /data/ratchet/ham/ham &                    # then ratchet-ham as above
+qnx# LD_LIBRARY_PATH=/data/ratchet/ham /data/ratchet/ham/hamctrl -stop    # to stop HAM
+```
+
+When built with HAM (the default once the HAM package is installed), the
+gate then registers itself with HAM. HAM restarts it if it dies, and sends
+HAM a heartbeat every second: if two beats are missed, HAM kills the frozen
+gate and starts it again. The gate prints this when it starts:
+
+```
+ratchetd: HAM restarts the gate if it dies, and if it hangs for 2 s
+```
+
+HAM starts the gate itself, so the gate's messages go wherever `ham`'s
+output goes. Stop HAM before stopping the gate, or HAM starts it again.
+`demo/qnx-restart.sh` does all of this from the laptop.
+
 Without HAM, a shell loop does the same job:
 
 ```sh
@@ -228,9 +254,16 @@ other operating system.
 ### 6.7 Kill tests for the video
 
 ```sh
-qnx# slay ratchetd        # drive watchdog stops the machine; HAM or the loop restarts the gate
-qnx# ./ratchetctl list    # rules are back, each checked again on start-up
+qnx# slay -s STOP ratchetd   # gate hangs: drive watchdog stops the machine; HAM restarts the gate after 2 s
+qnx# slay ratchetd           # gate dies: HAM restarts it at once (the loop: after a second, with a watchdog stop)
+qnx# ./ratchetctl list       # rules are back, each checked again on start-up
 ```
+
+Under HAM a killed gate is back inside the drive's 200 ms watchdog window,
+so the machine doesn't stop; freeze the gate to show the watchdog. Without
+HAM a frozen gate stays frozen (the machine stays stopped) until you kill it.
+`ratchet-console` gives up on a gate request after 300 ms, so it keeps
+showing the drive while the gate is frozen.
 
 Stopping the AI on the laptop (Ctrl-C) changes nothing on the target.
 
@@ -246,8 +279,8 @@ the likely places and the documentation pages to compare against.
 | `src/platform/qnx/motor_qnx.c` | `open("/dev/motor0", O_RDWR)` and `devctl()` from the gate |
 | `src/platform/qnx/ratchet_ham.c` | `ham_attach()` with a full command line, `CONDDEATH` and `ham_action_restart()`; needs `libham` and a running `ham` |
 | `include/ratchet/qnx_motor_msg.h` | The `__DIOTF(_DCMD_MISC, 0x52, ...)` code does not clash with anything else on your image |
-| `qnx/Makefile` | `-lsocket` for the client tools, `-lham` for `ratchet-ham` |
-| Optional `make -f qnx/Makefile HAM=1` | Adds a HAM heartbeat inside `ratchetd`. Use it instead of `ratchet-ham`, not with it, since both register the name `ratchetd` |
+| `qnx/Makefile` | `-lsocket` for the client tools; `libham` linked statically into `ratchet-ham`, so the target needs only the `ham` daemon |
+| `src/platform/qnx/server_qnx.c` with HAM (`HAM=1`, the default when HAM is installed; `HAM=0` leaves it out) | The gate replaces `ratchet-ham`'s entry with its own: `ham_attach_self()` with a 1 s heartbeat (HAM refuses shorter periods with `EINVAL`), `CONDDEATH` restarts it with its own command line, `CONDHBEATMISSEDHIGH` kills it with `SIGKILL`. It must be started with a full path. `slay -s STOP ratchetd` tests it |
 
 Quick checks once it runs:
 
@@ -306,6 +339,7 @@ HAM is a separate SDP package that the base install leaves out, so the
 build skips `ratchet-ham` with a note (section 6.2 has a shell-loop
 alternative). To build it, add the package and run `make` again:
 `box# docker/qsc-install.sh --add com.qnx.qnx800.target.os_services.ham`.
+The VM has no `ham` of its own, so copy it there as section 6.2 shows.
 For a second shell in the same box:
 
 ```sh

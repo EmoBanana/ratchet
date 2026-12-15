@@ -276,8 +276,8 @@ The AI has no removal path at all: the script never calls `REMOVE`.
 | Priorities | Tick pulse and threads run `SCHED_FIFO` (gate 40, drive 45) | The control loop is not delayed by clients or the AI |
 | `procmgr_ability` | After start-up the gate denies and locks spawn, fork, I/O privileges, interrupts, physical memory, setuid/gid, pathspace and trace | A compromised gate cannot start programs, touch hardware or attach new paths |
 | Permissions | `/dev/motor0` is mode 0644 owned by the gate's user; set-point devctl needs a write open | Only the gate can command the drive; the AI and the console can only read it |
-| Process isolation | The AI, the gate and the drive are separate processes | Killing the AI leaves rules in force; killing the gate makes the drive's watchdog stop the machine |
-| HAM | `ratchet-ham` asks HAM to restart `ratchetd` when it dies; optional heartbeat build (`HAM=1`) | The gate comes back by itself with its saved rules re-checked |
+| Process isolation | The AI, the gate and the drive are separate processes | Killing the AI leaves rules in force; a gate that hangs or stays dead makes the drive's watchdog stop the machine |
+| HAM | `ratchet-ham` has HAM start `ratchetd`; the gate then registers itself: HAM restarts it if it dies, and kills and restarts it if its 1 s heartbeat stops twice | The gate comes back by itself, from a crash or a hang, with its saved rules re-checked |
 
 ## 9. Failure cases
 
@@ -288,7 +288,8 @@ The AI has no removal path at all: the script never calls `REMOVE`.
 | Operator feed stops | After 500 ms the request is 0; the machine ramps to a stop |
 | Sensor feed stops | After 1 s the gate assumes a person is at 0 mm |
 | Rule faults at run time | Caps go to 0 for that check and the fault is counted against the rule |
-| Gate killed or hangs | Drive watchdog stops the machine within 200 ms; HAM restarts the gate; saved rules are checked again and reloaded |
+| Gate killed | HAM restarts it within milliseconds, inside the drive's watchdog window; the new gate checks and reloads its saved rules before it commands the drive. Without HAM, the drive's watchdog stops the machine within 200 ms until the gate is back |
+| Gate hangs | Drive watchdog stops the machine within 200 ms; HAM misses two heartbeats, kills the gate and restarts it, and the saved rules are checked again and reloaded |
 | Rule file edited on disk | Re-checked at load; refused if unsafe |
 | Someone tries to loosen | No command raises a limit; removal needs a fresh signed approval for that exact rule |
 

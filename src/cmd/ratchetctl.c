@@ -34,6 +34,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef RATCHET_NO_WINSZ
+#include <sys/ioctl.h>
+#endif
 
 #define RESP_MAX 65536
 
@@ -132,25 +135,173 @@ static int build(const char *path, int force_rdl, rt_insn_t **code, size_t *n, c
     return 0;
 }
 
+/* ---- terminal look ------------------------------------------------------
+ * On a terminal, draw like ratchet-console: its colours and rounded boxes.
+ * Piped or redirected output stays exactly the plain lines, so scripts, the
+ * AI writer and the tests read the same text. RATCHET_PLAIN=1 forces plain. */
+static int FANCY;
+static struct {
+    const char *rst, *bold, *dim, *frame, *green, *red, *yellow, *cyan, *white;
+    const char *tl, *tr, *bl, *br, *h, *v, *dot;
+} L;
+
+static void setup_look(void)
+{
+    const char *term = getenv("TERM");
+    int dumb = term && !strcmp(term, "dumb");
+    int c256 = term && strstr(term, "256");
+    FANCY = isatty(1) && !dumb && !getenv("RATCHET_PLAIN");
+    L.rst = L.bold = L.dim = L.frame = L.green = L.red = L.yellow = L.cyan = L.white = "";
+    if (FANCY && !getenv("NO_COLOR")) {
+        L.rst = "\033[0m";
+        L.bold = "\033[1m";
+        L.dim = c256 ? "\033[38;5;245m" : "\033[2m";
+        L.frame = c256 ? "\033[38;5;240m" : "\033[2m";
+        L.green = c256 ? "\033[38;5;78m" : "\033[32m";
+        L.red = c256 ? "\033[38;5;203m" : "\033[31m";
+        L.yellow = c256 ? "\033[38;5;221m" : "\033[33m";
+        L.cyan = c256 ? "\033[38;5;80m" : "\033[36m";
+        L.white = c256 ? "\033[38;5;252m" : "\033[37m";
+    }
+    if (getenv("RATCHET_ASCII")) {
+        L.tl = L.tr = L.bl = L.br = "+"; L.h = "-"; L.v = "|"; L.dot = "*";
+    } else {
+        L.tl = "\xE2\x95\xAD"; L.tr = "\xE2\x95\xAE"; L.bl = "\xE2\x95\xB0"; L.br = "\xE2\x95\xAF";
+        L.h = "\xE2\x94\x80"; L.v = "\xE2\x94\x82"; L.dot = "\xE2\x97\x8F";
+    }
+}
+
+static int cols(void)
+{
+    int c = 80;
+#if !defined(RATCHET_NO_WINSZ) && defined(TIOCGWINSZ)
+    struct winsize ws;
+    if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) c = ws.ws_col;
+#endif
+    return c < 60 ? 60 : c > 100 ? 100 : c;
+}
+
+static void hline(int n) { while (n-- > 0) fputs(L.h, stdout); }
+
+static void box_top(const char *title, int w)
+{
+    int t = (int)strlen(title);
+    if (t > w - 6) t = w - 6;
+    printf("%s%s%s%s %s%.*s%s %s", L.frame, L.tl, L.h, L.rst, L.cyan, t, title, L.rst, L.frame);
+    hline(w - 5 - t);
+    printf("%s%s\n", L.tr, L.rst);
+}
+
+/* one row: text already coloured, vis = its width on screen */
+static void box_row(const char *text, int vis, int w)
+{
+    printf("%s%s%s %s%*s %s%s%s\n", L.frame, L.v, L.rst, text, w - 4 - vis > 0 ? w - 4 - vis : 0, "", L.frame, L.v, L.rst);
+}
+
+static void box_bottom(int w)
+{
+    printf("%s%s", L.frame, L.bl);
+    hline(w - 2);
+    printf("%s%s\n", L.br, L.rst);
+}
+
+/* print words of text in color, wrapping at the terminal edge; continuation lines start at indent */
+static void wrap_words(const char *text, int col, int indent, const char *color)
+{
+    int w = cols();
+    const char *p = text;
+    fputs(color, stdout);
+    while (*p) {
+        const char *e = p;
+        int len;
+        while (*e && *e != ' ' && *e != '\n') e++;
+        len = (int)(e - p);
+        if (col > indent && col + 1 + len > w - 1) { printf("%s\n%*s%s", L.rst, indent, "", color); col = indent; }
+        else if (col > indent) { putchar(' '); col++; }
+        printf("%.*s", len, p);
+        col += len;
+        p = e;
+        while (*p == ' ') p++;
+        if (*p == '\n') { printf("%s\n%*s%s", L.rst, indent, "", color); col = indent; p++; }
+    }
+    printf("%s\n", L.rst);
+}
+
+/* " ● HEAD rest": HEAD bold in color, rest wrapped under it */
+static void say(const char *color, const char *head, int headlen, const char *rest)
+{
+    printf(" %s%s %s%.*s%s", color, L.dot, L.bold, headlen, head, L.rst);
+    if (rest && *rest) wrap_words(rest, 3 + headlen, 3, L.white);
+    else putchar('\n');
+}
+
+/* a gate answer on a terminal: OK green, REJECT and errors red, details under it */
+static void show_resp(const char *r)
+{
+    const char *nl, *rest;
+    if (!FANCY) { fputs(r, stdout); return; }
+    nl = strchr(r, '\n');
+    if (!strncmp(r, "REJECT ", 7)) {
+        const char *sp = strchr(r + 7, ' ');
+        const char *sp2 = sp ? strchr(sp + 1, ' ') : NULL;
+        int hl = sp2 && (!nl || sp2 < nl) ? (int)(sp2 - r) : nl ? (int)(nl - r) : (int)strlen(r);
+        char body[1024];
+        int bl = nl ? (int)(nl - r) - hl : (int)strlen(r) - hl;
+        snprintf(body, sizeof body, "%.*s", bl > 0 ? bl - 1 : 0, r + hl + 1);
+        say(L.red, r, hl, body);
+    } else {
+        say(strncmp(r, "OK", 2) ? L.red : L.green, r, nl ? (int)(nl - r) : (int)strlen(r), NULL);
+    }
+    rest = nl ? nl + 1 : "";
+    while (*rest) {
+        const char *e = strchr(rest, '\n');
+        int len = e ? (int)(e - rest) : (int)strlen(rest);
+        printf("   %s%.*s%s\n", L.white, len, rest, L.rst);
+        rest = e ? e + 1 : rest + len;
+    }
+}
+
 static void print_disasm(const rt_insn_t *code, size_t n)
 {
     size_t pc;
     char dis[96];
+    int w = cols();
+    if (FANCY) box_top("eBPF bytecode", w);
     for (pc = 0; pc < n; pc++) {
         rt_disasm_one(code, n, pc, dis, sizeof dis);
-        printf("  %4u: %s\n", (unsigned)pc, dis);
+        if (FANCY) {
+            char row[160], *cm = strstr(dis, "  ;");
+            int vis = snprintf(row, sizeof row, "%4u: %s", (unsigned)pc, dis);
+            if (cm) {
+                snprintf(row, sizeof row, "%s%4u:%s %s%.*s%s%s%s", L.dim, (unsigned)pc, L.rst, L.white,
+                         (int)(cm - dis), dis, L.dim, cm, L.rst);
+            } else {
+                snprintf(row, sizeof row, "%s%4u:%s %s%s%s", L.dim, (unsigned)pc, L.rst, L.white, dis, L.rst);
+            }
+            box_row(row, vis, w);
+        } else {
+            printf("  %4u: %s\n", (unsigned)pc, dis);
+        }
         if (code[pc].op == RT_LDDW) pc++;
     }
+    if (FANCY) box_bottom(w);
 }
 
 static void print_report(const rt_verify_report_t *rep)
 {
     static const char *cn[] = {"speed", "force", "accel"};
     int c;
-    printf("ACCEPTED: %u instructions, at most %u run per check\n", (unsigned)rep->n_insns, rep->wcet_insns);
+    if (FANCY) {
+        char rest[96];
+        snprintf(rest, sizeof rest, "%u instructions, at most %u run per check", (unsigned)rep->n_insns, rep->wcet_insns);
+        say(L.green, "ACCEPTED:", 9, rest);
+    } else {
+        printf("ACCEPTED: %u instructions, at most %u run per check\n", (unsigned)rep->n_insns, rep->wcet_insns);
+    }
     for (c = 0; c < 3; c++)
         if (rep->caps_mask & (1u << c))
-            printf("  can lower %s to between %u and %u\n", cn[c], rep->cap_lower[c], rep->cap_upper[c]);
+            printf("%s%scan lower %s to between %u and %u%s\n", FANCY ? "   " : "  ", L.white, cn[c],
+                   rep->cap_lower[c], rep->cap_upper[c], L.rst);
 }
 
 static int cmd_check(int argc, char **argv)
@@ -168,7 +319,11 @@ static int cmd_check(int argc, char **argv)
     rt_limits_default(&lim);
     if (!quiet) print_disasm(code, n);
     if (rt_verify(code, n, &lim, &rep) == 0) { print_report(&rep); free(code); return 0; }
-    printf("REJECT %s pc=%d %s\n", rt_verr_name(rep.code), rep.pc, rt_verify_msg_body(&rep));
+    {
+        char line[1200];
+        snprintf(line, sizeof line, "REJECT %s pc=%d %s\n", rt_verr_name(rep.code), rep.pc, rt_verify_msg_body(&rep));
+        show_resp(line);
+    }
     free(code);
     return 3;
 }
@@ -209,7 +364,7 @@ static int cmd_load(int argc, char **argv)
     rc = request(req);
     free(req);
     if (rc) return 1;
-    fputs(resp, stdout);
+    show_resp(resp);
     return !strncmp(resp, "OK", 2) ? 0 : (!strncmp(resp, "REJECT", 6) ? 3 : 1);
 }
 
@@ -289,6 +444,25 @@ static int show_rule_summary(const char *id)
     {
         char *src = strstr(resp, "--- source\n"), *bc = strstr(resp, "--- bytecode\n");
         char *rl = strstr(resp, "RULE ");
+        if (FANCY && src && bc) {
+            int w = cols();
+            char *l, *e;
+            *bc = 0;
+            if (rl) { e = strchr(rl, '\n'); if (e) *e = 0; printf("  "); wrap_words(rl, 2, 4, L.dim); if (e) *e = '\n'; }
+            box_top("rule", w);
+            for (l = src + 11; *l; l = e ? e + 1 : l + strlen(l)) {
+                char row[200];
+                int len;
+                e = strchr(l, '\n');
+                len = e ? (int)(e - l) : (int)strlen(l);
+                if (len > w - 4) len = w - 4;
+                snprintf(row, sizeof row, "%s%.*s%s", L.white, len, l, L.rst);
+                box_row(row, len, w);
+                if (!e) break;
+            }
+            box_bottom(w);
+            return 0;
+        }
         if (rl) { char *e = strchr(rl, '\n'); if (e) *e = 0; printf("  %s\n", rl); if (e) *e = '\n'; }
         if (src && bc) { *bc = 0; printf("%s", src + 11); }
     }
@@ -303,12 +477,12 @@ static int cmd_remove(int argc, char **argv)
     if (argc >= 3 && strcmp(argv[1], "--key")) {
         snprintf(req, sizeof req, "REMOVE %s %s %s", argv[0], argv[1], argv[2]);
         if (request(req)) return 1;
-        fputs(resp, stdout);
+        show_resp(resp);
         return strncmp(resp, "OK", 2) ? 1 : 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "--key")) key = argv[2];
     if (!key) { fprintf(stderr, "usage: ratchetctl remove ID --key KEYFILE   or   ratchetctl remove ID NONCE SIG\n"); return 2; }
-    printf("Rule to remove:\n");
+    printf("%s%sRule to remove:%s\n", L.bold, L.yellow, L.rst);
     if (show_rule_summary(argv[0])) return 1;
     snprintf(req, sizeof req, "REMOVE-REQ %s", argv[0]);
     if (request(req)) return 1;
@@ -319,13 +493,13 @@ static int cmd_remove(int argc, char **argv)
     if (!p) { fprintf(stderr, "bad answer from gate\n"); return 1; }
     snprintf(msg, sizeof msg, "%s", p + 5);
     if ((p = strchr(msg, '\n'))) *p = 0;
-    printf("\nRemoving a rule makes the machine less careful. Type yes to sign with %s: ", key);
+    printf("\n%sRemoving a rule makes the machine less careful. Type yes to sign with %s: %s", L.yellow, key, L.rst);
     fflush(stdout);
     if (!fgets(answer, sizeof answer, stdin) || strncmp(answer, "yes", 3)) { printf("Not removed.\n"); return 1; }
     if (sign_message(key, msg, sig)) return 1;
     snprintf(req, sizeof req, "REMOVE %s %s %s", argv[0], nonce, sig);
     if (request(req)) return 1;
-    fputs(resp, stdout);
+    show_resp(resp);
     return strncmp(resp, "OK", 2) ? 1 : 0;
 }
 
@@ -364,6 +538,7 @@ int main(int argc, char **argv)
     int k = 1;
     const char *cmd;
     char req[1024];
+    setup_look();
     if (getenv("RATCHET_GATE")) gate_path = getenv("RATCHET_GATE");
     while (k < argc && !strncmp(argv[k], "--", 2)) {
         if (!strcmp(argv[k], "--gate") && k + 1 < argc) { gate_path = argv[k + 1]; k += 2; }
@@ -399,6 +574,7 @@ int main(int argc, char **argv)
     else { fprintf(stderr, "ratchetctl: unknown or incomplete command %s\n", cmd); return 2; }
 
     if (request(req)) return 1;
-    fputs(resp, stdout);
+    if (!strcmp(cmd, "sense") || !strcmp(cmd, "cmd")) show_resp(resp);
+    else fputs(resp, stdout);
     return strncmp(resp, "OK", 2) ? 1 : 0;
 }

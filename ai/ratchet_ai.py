@@ -35,8 +35,10 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import urllib.error
 import urllib.parse
@@ -349,8 +351,115 @@ class MockWriter:
 # --------------------------------------------------------------------------
 # the write -> check -> fix -> load loop
 
-def say(who: str, text: str):
-    print(f"[{who}] {text}", flush=True)
+# --------------------------------------------------------------------------
+# terminal look: the same colours and box characters as ratchet-console.
+# When stdout is not a terminal, the output stays plain "[who] text" lines.
+
+class Look:
+    def __init__(self):
+        term = os.environ.get("TERM", "")
+        self.fancy = sys.stdout.isatty() and term != "dumb"
+        color = self.fancy and not os.environ.get("NO_COLOR")
+        c256 = "256" in term
+
+        def c(x256, x16):
+            return ("\033[38;5;%sm" % x256 if c256 else x16) if color else ""
+        self.rst = "\033[0m" if color else ""
+        self.bold = "\033[1m" if color else ""
+        self.dim, self.frame = c("245", "\033[2m"), c("240", "\033[2m")
+        self.accent, self.green = c("209", "\033[33m"), c("78", "\033[32m")
+        self.yellow, self.red = c("221", "\033[33m"), c("203", "\033[31m")
+        self.cyan, self.white = c("80", "\033[36m"), c("252", "\033[37m")
+        utf = (getattr(sys.stdout, "encoding", "") or "").lower().replace("-", "").startswith("utf8")
+        if os.environ.get("RATCHET_ASCII") or not utf:
+            self.tl = self.tr = self.bl = self.br = "+"
+            self.h, self.v, self.dot = "-", "|", "*"
+        else:
+            self.tl, self.tr, self.bl, self.br = "\u256d", "\u256e", "\u2570", "\u256f"
+            self.h, self.v, self.dot = "\u2500", "\u2502", "\u25cf"
+        self.tags = {"you": self.cyan, "ai": self.accent, "checker": self.yellow, "gate": self.green}
+
+    def width(self) -> int:
+        return max(60, min(100, shutil.get_terminal_size((80, 24)).columns))
+
+
+_LOOK = None
+TAG_W = 11  # " ● checker " before the text
+
+
+def look() -> Look:
+    global _LOOK
+    if _LOOK is None:
+        _LOOK = Look()
+    return _LOOK
+
+
+def vis(s: str) -> int:
+    return len(re.sub(r"\033\[[0-9;]*m", "", s))
+
+
+def wrapc(text: str, width: int, color: str = "", indent: int = 0) -> list:
+    """Wrap plain text to width, colour each line; continuation lines get indent."""
+    L = look()
+    out = []
+    for para in text.split("\n"):
+        lines = [para] if len(para) <= width else textwrap.wrap(
+            para, width, subsequent_indent=" " * indent, break_on_hyphens=False, break_long_words=True)
+        out += [color + l + L.rst if color else l for l in (lines or [""])]
+    return out
+
+
+def box(rows: list, width: int, title: str = "", tcolor: str = "") -> list:
+    """Rows (already coloured, each at most width - 4 wide) in a rounded box."""
+    L = look()
+    inner = width - 4
+    if title:
+        top = (L.frame + L.tl + L.h + L.rst + " " + tcolor + title + L.rst + " "
+               + L.frame + L.h * max(1, width - 5 - len(title)) + L.tr + L.rst)
+    else:
+        top = L.frame + L.tl + L.h * (width - 2) + L.tr + L.rst
+    out = [top]
+    for r in rows:
+        out.append(L.frame + L.v + L.rst + " " + r + " " * max(0, inner - vis(r)) + " " + L.frame + L.v + L.rst)
+    out.append(L.frame + L.bl + L.h * (width - 2) + L.br + L.rst)
+    return out
+
+
+def say(who: str, text: str, color: str | None = None):
+    L = look()
+    if not L.fancy:
+        print(f"[{who}] {text}", flush=True)
+        return
+    tag = L.tags.get(who, L.white)
+    if color is None:
+        color = L.red if text.startswith("REFUSED") else L.white
+    lines = wrapc(text, L.width() - TAG_W, color, 0)
+    head = " " + tag + L.dot + " " + L.bold + who.ljust(TAG_W - 3) + L.rst
+    print("\n".join([head + lines[0]] + [" " * TAG_W + l for l in lines[1:]]), flush=True)
+
+
+def say_rule(rnd: int, body: str):
+    """The model's draft: an indented block, or its own inset panel on a terminal."""
+    L = look()
+    if not L.fancy:
+        say("ai", f"rule draft {rnd}:\n" + "\n".join("      " + l for l in body.rstrip().splitlines()))
+        return
+    w = L.width() - TAG_W
+    say("ai", f"rule draft {rnd}:")
+    rows = []
+    for l in body.rstrip().splitlines():
+        rows += wrapc(l, w - 4, L.white, 4)
+    print("\n".join(" " * TAG_W + l for l in box(rows, w, "rule", L.cyan)), flush=True)
+
+
+def say_passed(out: str):
+    """The checker's verdict: one line in logs, one fact per line on a terminal."""
+    parts = [l.strip() for l in out.strip().splitlines()]
+    L = look()
+    if not L.fancy:
+        say("checker", "passed: " + " / ".join(parts))
+        return
+    say("checker", "passed: " + "\n".join(parts), L.green)
 
 
 def write_rule(writer, ctl: Ctl, request: str, origin="ai", author="claude", dry_run=False, precheck=True):
@@ -365,7 +474,7 @@ def write_rule(writer, ctl: Ctl, request: str, origin="ai", author="claude", dry
         if kind == "none":
             answer = writer.feedback("Your answer had no ```rdl block and no CANNOT: line.")
             continue
-        say("ai", f"rule draft {rnd}:\n" + "\n".join("      " + l for l in body.rstrip().splitlines()))
+        say_rule(rnd, body)
         if not precheck:
             say("checker", "skipped here on purpose: the gate checks every rule itself")
             rc, out = 0, ""
@@ -384,13 +493,13 @@ def write_rule(writer, ctl: Ctl, request: str, origin="ai", author="claude", dry
             answer = writer.feedback(reason)
             continue
         if out.strip():
-            say("checker", "passed: " + " / ".join(l.strip() for l in out.strip().splitlines()))
+            say_passed(out)
         if dry_run:
             return "checked", body
         rc, out = ctl.load(body, origin, author)
         first = out.strip().splitlines()[0] if out.strip() else ""
         if rc == 0 and first.startswith("OK"):
-            say("gate", "loaded and in force now: " + first)
+            say("gate", "loaded and in force now: " + first, look().green)
             return "loaded", first
         say("gate", "REFUSED " + first)
         if not first.startswith("REJECT") or rnd == MAX_ROUNDS:
@@ -414,6 +523,9 @@ def card(ev: dict, loaded: str, rule_text: str, status: dict | None):
     when = time.strftime("%H:%M:%S", time.localtime(int(ev.get("unix", "0"))))
     m = re.search(r"id=(\d+)", loaded)
     rid = m.group(1) if m else "<id>"
+    if look().fancy:
+        fancy_card(when, ev, rid, rule_text, status)
+        return
     print("+--------------------------------------------------------------------")
     print(f"| NEAR MISS at {when}: person at {ev.get('person_mm')} mm while moving {ev.get('speed')} mm/s")
     print(f"| Fix, in force now as rule {rid}:")
@@ -426,6 +538,33 @@ def card(ev: dict, loaded: str, rule_text: str, status: dict | None):
     print(f"| Adjust: ratchet_ai.py write \"<what you want instead>\", then remove rule {rid}.")
     print(f"| Remove: ratchetctl remove {rid} --key supervisor.key   (needs the supervisor's key)")
     print("+--------------------------------------------------------------------", flush=True)
+
+
+def fancy_card(when: str, ev: dict, rid: str, rule_text: str, status: dict | None):
+    """The same card as above, drawn like ratchet-console's panels."""
+    L = look()
+    w = L.width()
+    inner = w - 4
+    rows = wrapc(f"person at {ev.get('person_mm')} mm while moving {ev.get('speed')} mm/s", inner, L.white)
+    rows.append("")
+    rows += wrapc(f"{L.dot} Fix, in force now as rule {rid}:", inner, L.green + L.bold)
+    rule_rows = []
+    for l in rule_text.strip().splitlines():
+        rule_rows += wrapc(l, inner - 4, L.white, 4)
+    rows += box(rule_rows, inner, "rule", L.cyan)
+    if status:
+        rows += wrapc(f"Machine now limited to {status['caps']['speed']['value']} mm/s by "
+                      f"\"{status['caps']['speed']['by']}\"", inner, L.yellow)
+    rows += wrapc(f"Cost so far: nothing yet. `ratchetctl review {rid}` shows the time and travel it holds back.",
+                  inner, L.dim)
+    rows.append("")
+    for label, text in (("Keep:", "nothing to do."),
+                        ("Adjust:", f"ratchet_ai.py write \"<what you want instead>\", then remove rule {rid}."),
+                        ("Remove:", f"ratchetctl remove {rid} --key supervisor.key   (needs the supervisor's key)")):
+        lines = wrapc(text, inner - 8, L.white)
+        rows.append(L.bold + label.ljust(8) + L.rst + lines[0])
+        rows += [" " * 8 + l for l in lines[1:]]
+    print("\n".join(box(rows, w, f"NEAR MISS at {when}", L.red + L.bold)), flush=True)
 
 
 def watch(writer, ctl: Ctl, author: str, once: bool = False, since: int | None = None):

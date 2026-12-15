@@ -5,11 +5,14 @@ QNX 8.0 virtual machine in QEMU, with the AI rule writer on the laptop
 talking to it over SSH.
 
 **Important:** the QNX-specific files (`src/platform/qnx/*.c` and
-`qnx/Makefile`) were written against the QNX 8.0 documentation but have not
-been compiled or run yet, because the development machine had no QNX SDP.
-Everything else (checker, rules, gate, AI writer, tests) is plain C or
-Python and has been built and tested on Linux. Section 7 lists what to
-check when you first build on QNX.
+`qnx/Makefile`) were written against the QNX 8.0 documentation. In December
+2026 they were first compiled with SDP 8.0 and run on a QNX 8.0 x86_64 VM
+(section 8, option B2): `test_core` and `test_gate` pass there, and the drive,
+the gate, rule loading, signed removal, the console, the bench and the kill
+test work. `ratchet-ham` and `HAM=1` are still untested, because HAM was not
+installed. Everything else (checker, rules, gate, AI writer, tests) is plain
+C or Python and has been built and tested on Linux and macOS. Section 7 lists
+what to check on a new QNX build.
 
 Commands marked `laptop$` run on your Linux machine; `qnx#` runs on the
 QNX target.
@@ -260,7 +263,8 @@ container (QNX's own macOS blog post uses the same idea). Docker runs it
 by emulating an x86 chip, so it is slower than a Linux laptop, but
 compiling Ratchet is small.
 
-These steps have not been run on a Mac yet.
+Options B and B2 below were run on an Apple chip Mac in December 2026
+(macOS 26, Docker Desktop 29, Homebrew QEMU 11.1), up to section 6.
 
 ### 8.1 Install the tools on the Mac
 
@@ -317,7 +321,7 @@ Pick one; the rest of this guide is the same once you can `ssh` in.
 | Target | When to use it | Notes |
 |---|---|---|
 | **A. Raspberry Pi 4 or 5** | You have one, or can get one today | Fastest and looks best on video. Build with `ARCH=aarch64le` and copy `build-qnx/aarch64le/*` in section 4. |
-| **B. QEMU inside the build box** | No board, no cost | No hardware help on a Mac, so the QNX machine is emulated twice and runs slowly. Give it 15 minutes to boot; if it won't, use C. |
+| **B. QEMU inside the build box** | No board, no cost | No hardware help on a Mac, so the QNX machine is emulated twice and runs slowly, though it booted in under a minute. B2 then runs it on the Mac itself. If it won't boot, use C. |
 | **C. A rented x86 Linux server** | B is too slow | Choose one with nested virtualization (KVM). Then follow sections 1 to 7 as written, over SSH. It costs money. |
 
 **A. Raspberry Pi.** QNX's free QNX Everywhere programme has Raspberry Pi 4
@@ -353,29 +357,42 @@ setup measure the emulation, not QNX, so leave them out of the video.
 **B2. Faster: run that VM with the Mac's own QEMU.** Inside the box the
 QNX machine is emulated twice (Docker's x86 emulation, then QEMU's). Once
 B has built the VM, you can run it with QEMU installed on the Mac, which
-emulates it only once. This is optional and untested.
+emulates it only once. It boots in seconds. Stop the VM before copying it,
+so the disk is copied whole:
 
 ```sh
 box# cd /root/qnxvm && mkqnximage --run=-h           # if it isn't running
 box# ps -o args= -C qemu-system-x86_64 > /work/qemu-cmd.txt
-box# rm -rf /work/qnxvm-output && cp -r /root/qnxvm/output /work/qnxvm-output
 box# mkqnximage --stop
+box# rm -rf /work/qnxvm-output && cp -r /root/qnxvm/output /work/qnxvm-output
 mac$ brew install qemu
 ```
 
-Then edit `qemu-cmd.txt` on the Mac into a one-line script:
+Then turn `qemu-cmd.txt` on the Mac into `qnxvm-output/run.sh`:
 
-- Change every `/root/qnxvm/output` path to `qnxvm-output`.
-- Remove `-enable-kvm` or any `kvm` accelerator option.
-- Replace the network options (`-netdev ...` and the network `-device ...`,
-  or `-nic ...`) with
-  `-nic user,model=MODEL,hostfwd=tcp::2222-:22`, where `MODEL` is the
-  network card named in the original (for example `e1000` or
-  `virtio-net-pci`).
+```sh
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+exec qemu-system-x86_64 ...edited command... -display none -monitor none -daemonize
+```
 
-Run it from the repository root, then add this to `~/.ssh/config` on the
-Mac so that `TARGET` below is simply `qnx`, with every command run on the
-Mac:
+- Remove every `output/` from the paths (`output/disk-qemu.vmdk`,
+  `output/ifs.bin` and so on), since the script runs next to those files.
+- Remove `-nographic` (it appears twice); the options added at the end
+  run QEMU in the background, with the QNX console in `qnxvm-output/qemu.out`.
+- Change `-netdev bridge,br=br0,id=net0` to
+  `-netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22` and keep the
+  `-device virtio-net-pci,netdev=net0,...` after it as it is. Don't use
+  the shorter `-nic user,model=virtio-net-pci,...`: with QEMU 11.1 the
+  QNX network driver then receives nothing, so it gets no address and SSH
+  hangs. `127.0.0.1` keeps the VM's SSH off your network.
+- There is nothing to remove for KVM: the box has none, so the command
+  already uses `--cpu max`.
+
+`chmod +x qnxvm-output/run.sh`, run it (from anywhere), and stop the VM
+with `kill $(cat qnxvm-output/qemu.pid)`. Then add this to `~/.ssh/config`
+on the Mac so that `TARGET` below is simply `qnx`, with every command run
+on the Mac:
 
 ```
 Host qnx
@@ -388,7 +405,10 @@ Host qnx
 mac$ ssh root@qnx uname -a
 ```
 
-If it doesn't boot, go back to B.
+If it doesn't boot, go back to B. `ratchet-bench` numbers from B2 still
+measure emulation (an x86 chip emulated on an ARM one), so leave them out of
+the video too. When starting the drive and the gate over SSH (section 6),
+give each background command `< /dev/null` so the SSH session can return.
 
 **C. Rented server.** Use Ubuntu 22.04 and follow sections 1 to 7. Run the
 AI writer on the server too, or on the Mac with

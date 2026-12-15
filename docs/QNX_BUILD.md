@@ -138,6 +138,29 @@ separation properly, run the gate as its own user (for example uid 100)
 and start the drive with `--owner-uid 100`; then even root's console and
 the AI over SSH can only read the drive.
 
+#### The motor behind an I2C bus (QNX driver framework)
+
+`i2c-ratchet-motor` is an I2C bus driver built with QNX's I2C driver
+framework (`libi2c-master`, from the SDP's driver development kits). The
+framework supplies `main()` and the `/dev/i2c0` resource manager; Ratchet's
+`src/platform/qnx/i2c_motor_chip.c` supplies the bus functions, with a
+simulated motor-controller chip at address 0x40 on the bus (registers in
+`include/ratchet/i2c_motor.h`). The drive then reaches its motor with the
+standard `DCMD_I2C_SENDRECV` devctl, and the chip runs the 200 ms command
+watchdog:
+
+```sh
+qnx# ./i2c-ratchet-motor &                              # creates /dev/i2c0
+qnx# ./ratchet-motor --owner-uid 0 --i2c /dev/i2c0 &
+ratchet-motor: drive at /dev/motor0, motor-controller chip at 0x40 on /dev/i2c0, watchdog 200 ms
+```
+
+`demo/qnx-restart.sh` does this when `i2c-ratchet-motor` is in the target's
+Ratchet folder. On a board with a real I2C bus and motor-controller chip,
+run the board's own I2C driver instead and point `--i2c` at it; the chip
+must speak the register map above. Tested on the QNX 8.0 x86_64 VM: tests,
+console keys, gate kill and HAM freeze behave as with the plain drive.
+
 ### 6.2 The gate, kept alive
 
 With HAM (if `ham` is running on your image; start it with `ham` if it is
@@ -276,6 +299,7 @@ the likely places and the documentation pages to compare against.
 |---|---|
 | `src/platform/qnx/server_qnx.c` | `IOFUNC_OCB_T` / `iofunc_attr_t` setup, `io_write` reading the message with `resmgr_msgget`, `_IO_SET_WRITE_NBYTES`, the timer pulse at the tick priority, `procmgr_ability()` flag names in QNX 8.0 |
 | `src/platform/qnx/motor_resmgr.c` | `io_devctl` handling of `DCMD_RT_MOTOR_SET` and the `_IO_FLAG_WR` check; that the device shows as mode 0644 owned by `--owner-uid` (`ls -l /dev/motor0`) |
+| `src/platform/qnx/i2c_motor_chip.c` | `i2c_master_getfuncs()` for `libi2c-master` (links with `-li2c-master -lsecpol`); the framework ignored `-u N` on the VM and always made `/dev/i2c0` |
 | `src/platform/qnx/motor_qnx.c` | `open("/dev/motor0", O_RDWR)` and `devctl()` from the gate |
 | `src/platform/qnx/ratchet_ham.c` | `ham_attach()` with a full command line, `CONDDEATH` and `ham_action_restart()`; needs `libham` and a running `ham` |
 | `include/ratchet/qnx_motor_msg.h` | The `__DIOTF(_DCMD_MISC, 0x52, ...)` code does not clash with anything else on your image |

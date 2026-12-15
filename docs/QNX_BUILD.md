@@ -267,11 +267,20 @@ These steps have not been run on a Mac yet.
 1. Install Docker Desktop. In Settings > General, turn on
    **Use Rosetta for x86_64/amd64 emulation on Apple Silicon**, which makes
    x86 containers much faster.
-2. In QNX Software Center, install **QNX Software Development Platform 8.0**
-   and the **QNX SDP Host Tools (Linux 64-bit)** into `~/qnx800`. If
-   Software Center won't install the Linux host tools on the Mac, run the
-   Linux Software Center inside the build box instead (step 8.2 gives you a
-   Linux shell) and install to the same `~/qnx800` path.
+2. Install QNX SDP 8.0 from inside the build box. SDP 8.0 needs QNX
+   Software Center 2.x, which has no macOS version (the macOS download on
+   myQNX is the archived 1.7, for SDP 7.x only), so use the Linux one.
+   From myQNX's Download Center, download **QNX Software Center ... - Linux
+   Hosts** (`qnx-setup-...-linux.run`) into the repository folder, then:
+
+   ```sh
+   mac$ docker/qnx-shell.sh          # opens even before the SDP is installed
+   box# docker/qsc-install.sh        # asks you to agree to QNX's terms, then for your myQNX sign-in
+   ```
+
+   It keeps the Software Center in a Docker volume and installs SDP 8.0,
+   with its Linux host tools, into `~/qnx800` on the Mac. Leave the box
+   and open it again to load the QNX environment.
 3. Your licence lives in `~/.qnx`; the build box mounts it.
 
 ### 8.2 Open the build box

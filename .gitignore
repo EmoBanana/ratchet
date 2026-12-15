@@ -6,3 +6,4 @@ keys/
 __pycache__/
 qnxvm-output/
 qemu-cmd.txt
+qnx-setup*.run
